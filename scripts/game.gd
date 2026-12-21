@@ -358,6 +358,7 @@ func _on_event(e: Dictionary) -> void:
 		"hit":
 			if mine and hud and e.get("src", "") in ["frag", "rocket", "mine", "strike"]:
 				hud.hitmarker(false, false)
+				Sfx.play("hit", -5.0, 0.9, 0.05)
 		"kill":
 			_on_kill(e)
 		"dmg":

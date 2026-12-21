@@ -57,7 +57,7 @@ func _ready() -> void:
 	if Net.args.has("join"):
 		name_edit.text = Net.player_name
 		_join(str(Net.args.join), Net.port)
-	elif Net.args.has("autotest") or Net.args.has("shots") or Net.args.has("selftest") or Net.args.has("perfprobe"):
+	elif Net.args.has("autotest") or Net.args.has("shots") or Net.args.has("selftest") or Net.args.has("perfprobe") or Net.args.has("guns"):
 		_start_sp()
 
 
@@ -696,7 +696,7 @@ var _fg_cool := 8.0
 func _fps_guard(dt: float) -> void:
 	if game == null or hud == null or Net.is_dedicated() or get_tree().paused:
 		return
-	if Net.args.has("perfprobe") or Net.args.has("shots") or Net.args.has("autotest") or Net.args.has("selftest"):
+	if Net.args.has("perfprobe") or Net.args.has("shots") or Net.args.has("guns") or Net.args.has("autotest") or Net.args.has("selftest"):
 		return
 	_fg_cool -= dt
 	if _fg_cool > 0.0:                 # let the level settle (shader compiles, first spawns)
@@ -734,6 +734,8 @@ func _process(dt: float) -> void:
 	_update_browser(dt)
 	if Net.args.has("selftest"):
 		_selftest(dt)
+	elif Net.args.has("guns"):
+		_guns(dt)
 	elif Net.args.has("shots"):
 		_shots(dt)
 	elif autotest_t > 0.0:
@@ -1183,3 +1185,71 @@ func _selftest(dt: float) -> void:
 					_st_check("enemies can path up to the roof nest", path.size() > 0 and end.distance_to(game.map.get_meta("roof_nest")) < 2.0 and end.y > 3.0, "end=%s" % end)
 				print("[selftest] DONE failures=%d" % _st_fail)
 				get_tree().quit(_st_fail)
+
+
+# ======================================================================= gun photo check (dev tool)
+## --guns DIR: photographs every weapon at the hip and fully aimed (and the optics on an AK), with a
+## soldier 12 m ahead as an aiming reference. Run with --fixed-fps 30 so the viewmodel settles.
+var _gn_list: Array = []
+var _gn_i := 0
+var _gn_f := 0
+var _gn_target: Enemy
+
+func _guns(_dt: float) -> void:
+	if game == null:
+		return
+	var lp: Player = game.player_nodes.get(game.local_id)
+	var p: Dictionary = game.P.get(game.local_id, {})
+	if lp == null or p.is_empty():
+		return
+	p.hp = 100.0
+	game.timer = 99.0
+	if _gn_list.is_empty():
+		var only: Array = str(Net.args.get("guns_only", "")).split(",", false)
+		for w in Defs.WEAPONS:
+			if only.is_empty() or w in only:
+				if not Net.args.has("guns_adsonly"):
+					_gn_list.append([w, {}, false])
+				_gn_list.append([w, {}, true])
+		if only.is_empty():
+			for o in ["reddot", "holo", "acog"]:
+				_gn_list.append(["ak47", {"optic": o}, true])
+			_gn_list.append(["m9", {"optic": "reddot"}, true])
+	if _gn_i >= _gn_list.size():
+		get_tree().quit(0)
+		return
+	var sp: Vector3 = game.map.player_spawns[0]
+	var yaw := -float(game.map.get_meta("theta", 0.0)) + PI / 2
+	lp.global_position = sp
+	lp.velocity = Vector3.ZERO
+	lp.yaw = yaw
+	lp.pitch = float(Net.args.get("guns_pitch", 0.0))
+	if _gn_target == null and not Net.args.has("guns_notarget"):
+		game._spawn_enemy("rifleman")
+		_gn_target = game.enemies.values()[game.enemies.size() - 1]
+		_gn_target.set_physics_process(false)
+	if _gn_target:
+		_gn_target.global_position = sp + Vector3(-sin(yaw), 0, -cos(yaw)) * 12.0
+		_gn_target.rotation.y = yaw
+	var item: Array = _gn_list[_gn_i]
+	if _gn_f == 0:
+		var w: String = item[0]
+		p.weapons = ["pistol", w] if w != "pistol" else ["pistol"]
+		p.att = {w: item[1]}
+		lp.state["w"] = p.weapons
+		lp.state["at"] = p.att
+		lp._sync_weapons(p.weapons)
+		lp._equip(w, true)
+		lp.force_ads = 1.0 if item[2] else 0.0
+	_gn_f += 1
+	if _gn_f == 20:
+		var nm := "%02d_%s%s_%s" % [_gn_i, item[0], ("_" + str(item[1].values()[0])) if not item[1].is_empty() else "", "ads" if item[2] else "hip"]
+		_capture_to(str(Net.args.guns), nm)
+		_gn_i += 1
+		_gn_f = 0
+
+
+func _capture_to(dir: String, name: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, name])
+	print("[guns] saved ", name)

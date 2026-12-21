@@ -186,6 +186,15 @@ func _setup_local() -> void:
 	env.adjustment_saturation = game.map.env.adjustment_saturation
 	vm_cam.environment = env
 	sv.add_child(vm_cam)
+	# soft key light on the viewmodel only (layer 2), so the gun and gloves read in dark rooms too
+	var vm_light := DirectionalLight3D.new()
+	vm_light.light_cull_mask = 2
+	vm_light.light_energy = 0.55
+	vm_light.light_color = Color(1.0, 0.96, 0.9)
+	vm_light.shadow_enabled = false
+	vm_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	vm_light.rotation = Vector3(-0.7, 0.6, 0.0)
+	cam.add_child(vm_light)
 	var layer: CanvasLayer = get_tree().root.get_node("Main/ViewLayer")
 	layer.add_child(vm_view)
 
@@ -577,48 +586,17 @@ func _build_vm(w: String) -> Node3D:
 	root.add_child(gun)
 	if w != "designator":
 		WeaponModel.add_attachments(gun, w, atts_of(w))
-	var sleeve := Mat.pbr("fabric", Color(0.38, 0.39, 0.35), 0.95, 0.0, 3.0)
-	var glove := Mat.pbr("fabric", Color(0.36, 0.31, 0.23), 0.9, 0.0, 4.0)
-	var cap := func(r: float, h: float) -> CapsuleMesh:
-		var c := CapsuleMesh.new()
-		c.radius = r
-		c.height = h
-		return c
-	var boxm := func(s: Vector3) -> BoxMesh:
-		var b := BoxMesh.new()
-		b.size = s
-		return b
 	# Hands sit on the gun's grip markers; forearms angle back/down out of the frame.
 	var custom := gun.has_meta("custom")
 	var grip_r: Vector3 = gun.get_meta("grip_r", Vector3.ZERO)
 	var lz: float = {"pistol": 0.01, "smg": -0.22, "shotgun": -0.4, "ar": -0.33, "dmr": -0.36, "lmg": -0.38, "launcher": -0.3, "designator": -0.08}.get(w, -0.3)
 	var grip_l: Vector3 = gun.get_meta("grip_l") if custom else Vector3(-0.01, -0.01 if w == "pistol" else 0.03, lz)
-	var make_arm := func(hand: Vector3, back: Vector3, glove_size: Vector3) -> Node3D:
-		var arm := Node3D.new()
-		arm.position = hand
-		var g := MeshInstance3D.new()
-		var hm := CapsuleMesh.new()
-		hm.radius = glove_size.x * 0.55
-		hm.height = glove_size.z * 1.1
-		g.mesh = hm
-		g.rotation.x = PI / 2
-		g.material_override = glove
-		arm.add_child(g)
-		var dir := back.normalized()
-		var sl := MeshInstance3D.new()
-		sl.mesh = cap.call(0.042, 0.5)
-		sl.material_override = sleeve
-		var y := dir
-		var x := y.cross(Vector3.FORWARD).normalized()
-		if x.length() < 0.1:
-			x = Vector3.RIGHT
-		var z := x.cross(y).normalized()
-		sl.transform = Transform3D(Basis(x, y, z), dir * 0.27)
-		arm.add_child(sl)
-		root.add_child(arm)
-		return arm
-	make_arm.call(grip_r + Vector3(0.0, -0.01, 0.01), Vector3(0.3, -0.5, 0.85), Vector3(0.05, 0.08, 0.09))
-	var l_arm: Node3D = make_arm.call(grip_l + Vector3(-0.012, -0.012, 0), Vector3(-0.55, -0.55, 0.62), Vector3(0.06, 0.05, 0.11))
+	var pistol: bool = ws(w).get("pistol", false) or w == "pistol"
+	if pistol:
+		grip_l = grip_r + Vector3(-0.03, -0.012, 0.0)     # support hand cups the firing hand
+	root.add_child(_vm_arm(grip_r, true, pistol))
+	var l_arm := _vm_arm(grip_l, false, pistol)
+	root.add_child(l_arm)
 	root.set_meta("gun", gun)
 	root.set_meta("l_arm", l_arm)
 	root.set_meta("l_base", l_arm.position)
@@ -632,6 +610,138 @@ func _build_vm(w: String) -> Node3D:
 		if n is GeometryInstance3D:
 			(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return root
+
+
+static var _vm_mats := {}
+
+func _vm_mat(kind: String) -> Material:
+	if _vm_mats.has(kind):
+		return _vm_mats[kind]
+	var m: Material
+	match kind:
+		"sleeve":
+			var cm := Soldier._camo("vm_sleeve", [Color(0.36, 0.38, 0.29), Color(0.25, 0.27, 0.2), Color(0.47, 0.46, 0.36), Color(0.17, 0.17, 0.14)]).duplicate() as ShaderMaterial
+			cm.set_shader_parameter("scale", 14.0)
+			cm.set_shader_parameter("weave_scale", 30.0)
+			m = cm
+		"glove":
+			var g := StandardMaterial3D.new()
+			g.albedo_color = Color(0.46, 0.39, 0.29)
+			g.roughness = 0.82
+			g.normal_enabled = true
+			g.normal_texture = load("res://assets/textures/fabric/normal.jpg")
+			g.normal_scale = 0.5
+			g.uv1_triplanar = true
+			g.uv1_scale = Vector3.ONE * 40.0
+			g.rim_enabled = true
+			g.rim = 0.25
+			g.rim_tint = 0.6
+			m = g
+		"pad":
+			m = Mat.solid(Color(0.16, 0.15, 0.13), 0.7)
+		"cuff":
+			m = Mat.solid(Color(0.12, 0.12, 0.11), 0.85)
+	_vm_mats[kind] = m
+	return m
+
+
+## One first-person arm: tapered camo sleeve with a cuff, gloved hand with fingers wrapped round the grip
+## (right) or under the handguard (left). Built in a node placed at the hand's grip point.
+func _vm_arm(hand: Vector3, right: bool, pistol: bool) -> Node3D:
+	var arm := Node3D.new()
+	arm.position = hand
+	var add := func(mesh: Mesh, mat: Material, pos: Vector3, rot := Vector3.ZERO, scl := Vector3.ONE) -> MeshInstance3D:
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = mat
+		mi.position = pos
+		mi.rotation = rot
+		mi.scale = scl
+		arm.add_child(mi)
+		return mi
+	var glove := _vm_mat("glove")
+	var pad := _vm_mat("pad")
+	var sx := 1.0 if right else -1.0
+	var hand_n := Node3D.new()
+	arm.add_child(hand_n)
+	# --- hand
+	if right:
+		# firing hand: palm on the right of the grip, fingers wrap round the front, thumb over the left side
+		hand_n.rotation = Vector3(0.28, 0, 0)          # pistol grips rake back
+		_vm_part(hand_n, Shapes.rounded_box(Vector3(0.03, 0.085, 0.07), 0.014), glove, Vector3(0.024, -0.01, 0.006))
+		for i in 3:                                       # middle / ring / little finger round the front strap
+			var y := -0.012 - i * 0.021
+			_vm_part(hand_n, _vm_cap(0.0095, 0.05), glove, Vector3(0.0, y, -0.03), Vector3(0, 0, PI / 2))
+			_vm_part(hand_n, _vm_cap(0.0085, 0.03), glove, Vector3(-0.022, y, -0.016), Vector3(PI / 2, 0, 0))
+			_vm_part(hand_n, Shapes.rounded_box(Vector3(0.016, 0.012, 0.01), 0.004), pad, Vector3(0.0, y, -0.041))
+		_vm_part(hand_n, _vm_cap(0.009, 0.045), glove, Vector3(0.02, 0.03, -0.03), Vector3(PI / 2 - 0.2, 0, 0))     # trigger finger
+		_vm_part(hand_n, _vm_cap(0.0105, 0.06), glove, Vector3(-0.024, 0.028, -0.012), Vector3(PI / 2 - 0.1, -0.15, 0))   # thumb
+		_vm_part(hand_n, Shapes.rounded_box(Vector3(0.038, 0.03, 0.05), 0.012), _vm_mat("cuff"), Vector3(0.03, -0.06, 0.04))   # wrist strap
+	else:
+		if pistol:
+			# support hand wraps the firing hand from the left
+			_vm_part(hand_n, Shapes.rounded_box(Vector3(0.03, 0.08, 0.07), 0.014), glove, Vector3(-0.018, -0.03, 0.0), Vector3(0.28, 0, 0))
+			for i in 4:
+				_vm_part(hand_n, _vm_cap(0.009, 0.05), glove, Vector3(0.0, -0.02 - i * 0.019, -0.034), Vector3(0, 0, PI / 2))
+			_vm_part(hand_n, _vm_cap(0.0105, 0.06), glove, Vector3(-0.02, 0.012, -0.02), Vector3(PI / 2, 0, 0))
+		else:
+			# support hand under the handguard: palm below, thumb up the left side, fingers over the right
+			_vm_part(hand_n, Shapes.rounded_box(Vector3(0.07, 0.03, 0.085), 0.014), glove, Vector3(0.0, -0.032, 0.008))
+			for i in 4:
+				var z := -0.03 + i * 0.02
+				_vm_part(hand_n, _vm_cap(0.009, 0.045), glove, Vector3(0.03, -0.006, z), Vector3(0, 0, 0.25))
+				_vm_part(hand_n, Shapes.rounded_box(Vector3(0.01, 0.014, 0.014), 0.004), pad, Vector3(0.036, -0.022, z))
+			_vm_part(hand_n, _vm_cap(0.0105, 0.06), glove, Vector3(-0.034, -0.004, -0.012), Vector3(PI / 2 - 0.25, 0, -0.2))
+	# --- forearm: from the wrist back and down out of the frame
+	var back := (Vector3(0.32, -0.5, 0.85) if right else (Vector3(-0.4, -0.5, 0.75) if not pistol else Vector3(-0.25, -0.55, 0.8))).normalized()
+	var wrist := Vector3(0.03 * sx, -0.06, 0.05) if (right or pistol) else Vector3(-0.012, -0.05, 0.05)
+	var y := back
+	var x := y.cross(Vector3.FORWARD).normalized()
+	if x.length() < 0.1:
+		x = Vector3.RIGHT
+	var z := x.cross(y).normalized()
+	var fb := Basis(x, y, z)
+	var fore := CylinderMesh.new()
+	fore.top_radius = 0.05
+	fore.bottom_radius = 0.036
+	fore.height = 0.42
+	fore.radial_segments = 14
+	fore.rings = 1
+	var f := MeshInstance3D.new()
+	f.mesh = fore
+	f.material_override = _vm_mat("sleeve")
+	f.transform = Transform3D(fb, wrist + back * 0.23)
+	arm.add_child(f)
+	var cuff := CylinderMesh.new()
+	cuff.top_radius = 0.041
+	cuff.bottom_radius = 0.04
+	cuff.height = 0.045
+	cuff.radial_segments = 14
+	var cf := MeshInstance3D.new()
+	cf.mesh = cuff
+	cf.material_override = glove
+	cf.transform = Transform3D(fb, wrist + back * 0.015)
+	arm.add_child(cf)
+	return arm
+
+
+func _vm_part(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3, rot := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+
+func _vm_cap(r: float, h: float) -> CapsuleMesh:
+	var c := CapsuleMesh.new()
+	c.radius = r
+	c.height = max(h, r * 2.0)
+	c.radial_segments = 10
+	c.rings = 3
+	return c
 
 
 func _cycle_weapon() -> void:
@@ -691,6 +801,7 @@ func _try_fire() -> void:
 	var first_end := origin + fwd * 200.0
 	var any_hit := false
 	var head_hit := false
+	var armor_hit := false
 	for i in max(1, int(w.pellets)):
 		var d := _spread_dir(fwd, spread)
 		var o := origin
@@ -717,6 +828,9 @@ func _try_fire() -> void:
 				hits.append({"eid": col.get_meta("enemy_id"), "zone": zone, "dist": origin.distance_to(end), "mul": snappedf(mul, 0.01)})
 				any_hit = true
 				head_hit = head_hit or zone == 0
+				var he: Node = game.enemies.get(col.get_meta("enemy_id"))
+				if he and str(he.get("type")) == "heavy":
+					armor_hit = true
 				game.fx.blood(end, d, zone == 0, space)
 				if zone == 0:
 					Sfx.play_at("impact_flesh", end, -2.0)
@@ -763,7 +877,7 @@ func _try_fire() -> void:
 		game.send({"t": "hits", "w": cur, "hits": hits})
 	if any_hit and game.hud:
 		game.hud.hitmarker(head_hit, false)
-		Sfx.play("hit_head" if head_hit else "hit", -2.0, 1.0, 0.03)
+		Sfx.play("hit_head" if head_hit else ("hit_armor" if armor_hit else "hit"), -2.0 if head_hit else -4.0, 1.0, 0.04)
 	if multiplayer.get_peers().size() > 0:
 		game.send({"t": "fire", "w": cur, "o": muzzle_pos, "e": first_end, "q": w.get("quiet", false)})
 	# shell casing
@@ -907,8 +1021,20 @@ func _update_viewmodel(dt: float) -> void:
 			"mosin": Vector3(0, 0, -0.12), "svd": Vector3(0, 0, -0.12), "mg250": Vector3(0, 0, -0.14)}.get(w, Vector3(0, 0, -0.2))
 		if ws(w).get("pistol", false) or w == "pistol":
 			hip = Vector3(0.13, -0.11, -0.36)
+	var tilt := 0.0
+	var gun_n0: Node3D = vm.get_meta("gun")
+	if gun_n0.has_meta("custom") and w != "designator":
+		if atts_of(w).has("optic"):
+			adsp = Vector3(0, -WeaponModel.OPTIC_RISE if WeaponModel.IRONS.has(w) else 0.0, adsp.z)
+		else:
+			var cal := WeaponModel.sight_calib(w, gun_n0, -adsp.z)
+			if not cal.is_empty():
+				# put the front sight on the line of sight, tilted so the rear sight sits just below it
+				var f: Vector3 = cal.front
+				tilt = cal.tilt
+				adsp = Vector3(0, 0, f.z + adsp.z) - Basis.from_euler(Vector3(tilt, 0, 0)) * f
 	var pos := hip.lerp(adsp, ads)
-	var rot := Vector3.ZERO
+	var rot := Vector3(tilt * ads, 0, 0)
 	var hv := Vector2(velocity.x, velocity.z).length()
 	var bob_amt: float = clamp(hv / 6.0, 0.0, 1.3) * (1.0 - ads) * (1.0 if is_on_floor() else 0.2)
 	pos += Vector3(sin(bob_t * 1.4) * 0.012, -abs(cos(bob_t * 1.4)) * 0.012, 0) * bob_amt

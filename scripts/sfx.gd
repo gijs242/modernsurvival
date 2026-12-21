@@ -289,6 +289,12 @@ func _generate() -> void:
 			_tone(b, 0, 0.25, 3600, 3400, 0.4, "tri")
 			_tone(b, 0, 0.18, 5400, 5300, 0.15)
 			return _stream(b),
+		"hit_armor": func():
+			var b := Buf.new(0.18)
+			_noise_burst(b, 0, 0.03, 0.6, 0.6, 0.6)
+			_tone(b, 0, 0.16, 1180, 1100, 0.4, "sine")
+			_tone(b, 0, 0.12, 1870, 1800, 0.25, "sine")
+			return _stream(b),
 		"kill": func():
 			var b := Buf.new(0.2)
 			_noise_burst(b, 0, 0.05, 0.6, 0.7, 0.6)
