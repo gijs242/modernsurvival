@@ -352,7 +352,7 @@ func _glass_mat() -> StandardMaterial3D:
 var _fm: Material
 func _floor_mat() -> Material:
 	if _fm == null:
-		_fm = Mat.world("mall_floor", Color(0.66, 0.65, 0.62), 0.75, 0.3, 0.0, 0.0, false)   # terrazzo grey: white tiles blew out in daylight
+		_fm = Mat.world("mall_floor", Color(0.56, 0.55, 0.52), 0.75, 0.3, 0.0, 0.0, false)   # terrazzo grey: white tiles blew out in daylight
 	return _fm
 
 
