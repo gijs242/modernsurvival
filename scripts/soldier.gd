@@ -14,7 +14,7 @@ const STYLES := {
 	"sniper": {"camo": [Color(0.4, 0.42, 0.3), Color(0.3, 0.31, 0.21), Color(0.5, 0.48, 0.36), Color(0.2, 0.2, 0.15)], "vest": Color(0.3, 0.3, 0.22), "head": "cap", "face": "balaclava", "scarf": Color(0.32, 0.34, 0.24)},
 	"shield": {"camo": [Color(0.12, 0.13, 0.17), Color(0.08, 0.09, 0.12), Color(0.18, 0.19, 0.23), Color(0.05, 0.05, 0.07)], "vest": Color(0.1, 0.1, 0.13), "head": "helmet", "face": "balaclava"},
 	"grenadier": {"camo": [Color(0.45, 0.36, 0.25), Color(0.34, 0.26, 0.17), Color(0.56, 0.46, 0.33), Color(0.24, 0.18, 0.12)], "vest": Color(0.3, 0.24, 0.16), "head": "helmet", "face": "scarf", "scarf": Color(0.5, 0.4, 0.25)},
-	"friendly": {"camo": [Color(0.31, 0.33, 0.35), Color(0.2, 0.21, 0.23), Color(0.44, 0.45, 0.46), Color(0.12, 0.12, 0.14)], "vest": Color(0.23, 0.25, 0.27), "head": "helmet", "face": "skin", "friendly": true},
+	"friendly": {"camo": [Color(0.5, 0.45, 0.34), Color(0.33, 0.35, 0.24), Color(0.6, 0.54, 0.42), Color(0.27, 0.22, 0.16)], "vest": Color(0.46, 0.4, 0.29), "head": "helmet", "face": "skin", "friendly": true},
 }
 
 static var _camo_shader: Shader
@@ -134,21 +134,58 @@ func _ell(parent: Node3D, mat: Material, size: Vector3, pos: Vector3, rot := Vec
 	return mi
 
 
+## Per-soldier look. Seeded from the enemy id (or player id), so every client builds the same face and kit.
+var look_seed := -1
+var rng := RandomNumberGenerator.new()
+
+const SKIN := [Color(0.52, 0.37, 0.28), Color(0.42, 0.29, 0.21), Color(0.33, 0.22, 0.15), Color(0.24, 0.16, 0.11),
+	Color(0.58, 0.43, 0.34), Color(0.47, 0.34, 0.24)]
+const HAIR := [Color(0.06, 0.05, 0.04), Color(0.12, 0.08, 0.05), Color(0.2, 0.14, 0.09), Color(0.08, 0.07, 0.07)]
+## Militia wear whatever they have: jeans / cargo trousers and a civilian jacket, with a chest rig on top.
+const CIV_PANTS := [Color(0.16, 0.2, 0.3), Color(0.38, 0.33, 0.24), Color(0.22, 0.23, 0.17), Color(0.1, 0.1, 0.1), Color(0.28, 0.26, 0.22)]
+const CIV_TOPS := [Color(0.26, 0.27, 0.2), Color(0.3, 0.22, 0.15), Color(0.2, 0.2, 0.21), Color(0.09, 0.09, 0.1), Color(0.4, 0.36, 0.28), Color(0.35, 0.12, 0.1)]
+
+
+func _pick(arr: Array) -> Variant:
+	return arr[rng.randi() % arr.size()]
+
+
+func _fab(c: Color, uv := 4.0) -> Material:
+	return Mat.pbr("fabric", c, 0.92, 0.0, uv)
+
+
+## Tapered limb segment hanging down from its joint (top radius r0 at the joint, r1 at the far end),
+## with a sphere filling the joint so bends don't open a gap.
+func _limb(parent: Node3D, mat: Material, r0: float, r1: float, length: float) -> void:
+	_part(parent, Shapes.tube(r1, r0, length, 12), mat, Vector3(0, -length * 0.5, 0))
+	_part(parent, Shapes.ellipsoid(Vector3.ONE), mat, Vector3.ZERO).scale = Vector3.ONE * r0 * 2.0
+
+
 func _build() -> void:
 	var st: Dictionary = STYLES.get(style, STYLES.grunt)
+	rng.seed = look_seed if look_seed >= 0 else randi()
 	bulk = 1.3 if st.get("heavy", false) else 1.0
-	var cloth := _camo(style, st.camo)
+	var militia: bool = style in ["grunt", "rusher"]
+	var friendly: bool = st.get("friendly", false)
+	var cloth: Material = _camo(style, st.camo)
+	var top_mat: Material = cloth
+	var leg_mat: Material = cloth
+	if militia:
+		leg_mat = _fab(_pick(CIV_PANTS))
+		top_mat = _fab(_pick(CIV_TOPS)) if rng.randf() < 0.75 else cloth
 	var vest := Mat.pbr("burlap", st.vest, 0.9, 0.0, 3.0)
 	var webbing := Mat.pbr("fabric", st.vest * 0.8, 0.9, 0.0, 6.0)
 	var plate := Mat.pbr("painted_metal", Color(0.12, 0.12, 0.13) if bulk > 1 else st.vest, 0.6, 0.4)
-	var skin := Mat.solid(Color(0.6, 0.45, 0.37), 0.55)
-	var glove := Mat.pbr("fabric", Color(0.14, 0.13, 0.12), 0.9, 0.0, 4.0)
-	var boot := Mat.pbr("fabric", Color(0.12, 0.1, 0.08), 0.65, 0.0, 4.0)
+	var skin := Mat.solid(_pick(SKIN), 0.62)
+	var hair := Mat.solid(_pick(HAIR), 0.9)
+	var glove := Mat.pbr("fabric", Color(0.14, 0.13, 0.12) if not friendly else Color(0.36, 0.3, 0.22), 0.9, 0.0, 4.0)
+	var boot := Mat.solid(Color(0.13, 0.11, 0.08) if not friendly else Color(0.42, 0.34, 0.24), 0.7)
 	var sole := Mat.solid(Color(0.05, 0.05, 0.05), 0.9)
 	var black := Mat.pbr("fabric", Color(0.05, 0.05, 0.05), 0.95, 0.0, 4.0)
 	var helm_mat := Mat.pbr("burlap", st.camo[1] * 0.9, 0.85, 0.0, 2.0)
 	var strap := Mat.solid(st.vest * 0.6, 0.9)
 	var metal := Mat.solid(Color(0.15, 0.15, 0.15), 0.4, 0.8)
+	var dark := Mat.solid(Color(0.03, 0.025, 0.02), 0.6)
 
 	var body := Node3D.new()
 	body.name = "Body"
@@ -157,24 +194,30 @@ func _build() -> void:
 	hips.position.y = 0.95
 	body.add_child(hips)
 	# pelvis + belt with pouches and holster
-	_ell(hips, cloth, Vector3(0.36, 0.22, 0.24) * Vector3(bulk, 1, bulk), Vector3(0, -0.02, 0))
-	_rb(hips, webbing, Vector3(0.37 * bulk, 0.06, 0.25 * bulk), Vector3(0, 0.06, 0), 0.025)
-	_rb(hips, webbing, Vector3(0.08, 0.1, 0.06), Vector3(-0.17 * bulk, 0.02, -0.08), 0.015)
-	_rb(hips, webbing, Vector3(0.07, 0.09, 0.05), Vector3(0.0, 0.03, 0.14), 0.015)
-	_rb(hips, black, Vector3(0.05, 0.16, 0.09), Vector3(0.2 * bulk, -0.05, 0.0), 0.015)          # holster
-	for s in [-1.0, 1.0]:
+	_ell(hips, leg_mat, Vector3(0.35, 0.22, 0.24) * Vector3(bulk, 1, bulk), Vector3(0, -0.02, 0))
+	_rb(hips, webbing if not militia else Mat.solid(Color(0.08, 0.07, 0.06), 0.7), Vector3(0.36 * bulk, 0.05, 0.25 * bulk), Vector3(0, 0.07, 0), 0.02)
+	_rb(hips, metal, Vector3(0.05, 0.035, 0.02), Vector3(0, 0.07, -0.127 * bulk), 0.006)                # buckle
+	if not militia or rng.randf() < 0.5:
+		_rb(hips, webbing, Vector3(0.08, 0.1, 0.06), Vector3(-0.17 * bulk, 0.02, -0.08), 0.015)
+		_rb(hips, webbing, Vector3(0.07, 0.09, 0.05), Vector3(0.0, 0.03, 0.14), 0.015)
+		_rb(hips, black, Vector3(0.05, 0.16, 0.09), Vector3(0.2 * bulk, -0.05, 0.0), 0.015)            # holster
+	for sd in [-1.0, 1.0]:
 		var thigh := Node3D.new()
-		thigh.position = Vector3(0.1 * s * bulk, -0.02, 0)
-		_part(thigh, Shapes.capsule(0.088 * bulk, 0.52), cloth, Vector3(0, -0.23, 0))
-		_rb(thigh, webbing, Vector3(0.05, 0.12, 0.11), Vector3(0.09 * s * bulk, -0.18, 0.0), 0.015)   # cargo pocket
+		thigh.position = Vector3(0.1 * sd * bulk, -0.02, 0)
+		_limb(thigh, leg_mat, 0.1 * bulk, 0.078 * bulk, 0.46)
+		_rb(thigh, webbing if not militia else leg_mat, Vector3(0.05, 0.12, 0.11), Vector3(0.085 * sd * bulk, -0.2, 0.0), 0.015)   # cargo pocket
 		if bulk > 1:
 			_rb(thigh, plate, Vector3(0.2, 0.32, 0.07), Vector3(0, -0.2, -0.11), 0.02)
 		var knee := Node3D.new()
 		knee.position.y = -0.46
-		_part(knee, Shapes.capsule(0.072 * bulk, 0.46), cloth, Vector3(0, -0.21, 0))
-		_rb(knee, black, Vector3(0.13 * bulk, 0.13, 0.06), Vector3(0, -0.02, -0.07), 0.025)      # knee pad
-		_rb(knee, boot, Vector3(0.12 * bulk, 0.13, 0.27), Vector3(0, -0.4, -0.04), 0.04)            # boot
-		_rb(knee, sole, Vector3(0.125 * bulk, 0.035, 0.29), Vector3(0, -0.47, -0.045), 0.012)
+		_limb(knee, leg_mat, 0.076 * bulk, 0.06 * bulk, 0.36)
+		if not militia:
+			_rb(knee, black, Vector3(0.12 * bulk, 0.12, 0.05), Vector3(0, -0.02, -0.068), 0.025)       # knee pad
+		# boot: laced upper, foot with a rounded toe, chunky sole
+		_part(knee, Shapes.tube(0.06 * bulk, 0.064 * bulk, 0.13, 12), boot, Vector3(0, -0.36, 0))
+		_rb(knee, boot, Vector3(0.11 * bulk, 0.085, 0.22), Vector3(0, -0.43, -0.05), 0.035)
+		_ell(knee, boot, Vector3(0.105 * bulk, 0.08, 0.11), Vector3(0, -0.435, -0.135))
+		_rb(knee, sole, Vector3(0.118 * bulk, 0.03, 0.28), Vector3(0, -0.475, -0.055), 0.012)
 		thigh.add_child(knee)
 		hips.add_child(thigh)
 		legs.append({"thigh": thigh, "knee": knee})
@@ -183,81 +226,78 @@ func _build() -> void:
 	torso.position.y = 0.08
 	hips.add_child(torso)
 	# shaped chest: waist, ribcage, shoulders
-	_ell(torso, cloth, Vector3(0.34, 0.3, 0.22) * Vector3(bulk, 1, bulk), Vector3(0, 0.12, 0))
-	_ell(torso, cloth, Vector3(0.42, 0.38, 0.25) * Vector3(bulk, 1, bulk), Vector3(0, 0.33, 0))
-	_ell(torso, cloth, Vector3(0.48, 0.14, 0.2) * Vector3(bulk, 1, bulk), Vector3(0, 0.48, 0))
-	# plate carrier: front & back plates, cummerbund, pouches, shoulder straps
-	_rb(torso, vest, Vector3(0.36 * bulk, 0.36, 0.07), Vector3(0, 0.3, -0.135 * bulk), 0.03)
-	_rb(torso, vest, Vector3(0.36 * bulk, 0.38, 0.07), Vector3(0, 0.31, 0.135 * bulk), 0.03)
-	_rb(torso, webbing, Vector3(0.44 * bulk, 0.16, 0.26 * bulk), Vector3(0, 0.2, 0), 0.04)
-	for x in [-0.12, 0.12]:
-		_rb(torso, strap, Vector3(0.06, 0.05, 0.3 * bulk), Vector3(x * bulk, 0.5, 0), 0.015)
-	if bulk == 1.0:
+	_ell(torso, top_mat, Vector3(0.33, 0.3, 0.22) * Vector3(bulk, 1, bulk), Vector3(0, 0.12, 0))
+	_ell(torso, top_mat, Vector3(0.42, 0.38, 0.25) * Vector3(bulk, 1, bulk), Vector3(0, 0.33, 0))
+	_ell(torso, top_mat, Vector3(0.47, 0.15, 0.21) * Vector3(bulk, 1, bulk), Vector3(0, 0.48, 0))
+	if militia:
+		# chest rig over the jacket: one strip of mag pouches and crossed straps
+		_rb(torso, webbing, Vector3(0.36, 0.15, 0.06), Vector3(0, 0.22, -0.13), 0.025)
 		for k in [-1, 0, 1]:
-			_rb(torso, webbing, Vector3(0.085, 0.13, 0.055), Vector3(k * 0.105, 0.2, -0.19), 0.015)   # mag pouches
-			_rb(torso, metal, Vector3(0.06, 0.03, 0.03), Vector3(k * 0.105, 0.28, -0.19), 0.008)      # mags peeking out
-		_rb(torso, webbing, Vector3(0.14, 0.09, 0.05), Vector3(0.0, 0.38, -0.18), 0.015)               # admin pouch
-		_rb(torso, black, Vector3(0.06, 0.12, 0.05), Vector3(-0.15, 0.4, -0.16), 0.015)                # radio
-		_part(torso, Shapes.tube(0.004, 0.003, 0.35), black, Vector3(-0.16, 0.62, 0.1), Vector3(0.25, 0, 0))   # antenna
+			_rb(torso, webbing, Vector3(0.09, 0.14, 0.06), Vector3(k * 0.105, 0.24, -0.16), 0.015)
+			_rb(torso, metal, Vector3(0.06, 0.03, 0.03), Vector3(k * 0.105, 0.32, -0.16), 0.008)
+		for x in [-1.0, 1.0]:
+			_rb(torso, strap, Vector3(0.045, 0.34, 0.025), Vector3(x * 0.1, 0.42, -0.12), 0.01, Vector3(0, 0, x * 0.35))
+		if rng.randf() < 0.5:   # hood / collar
+			_ell(torso, top_mat, Vector3(0.3, 0.12, 0.18), Vector3(0, 0.55, 0.08))
 	else:
-		_rb(torso, plate, Vector3(0.5 * bulk, 0.48, 0.08), Vector3(0, 0.32, -0.21), 0.03)
-		_rb(torso, plate, Vector3(0.5 * bulk, 0.48, 0.08), Vector3(0, 0.32, 0.21), 0.03)
-		_rb(torso, plate, Vector3(0.22, 0.15, 0.34), Vector3(0.33 * bulk, 0.5, 0), 0.04)
-		_rb(torso, plate, Vector3(0.22, 0.15, 0.34), Vector3(-0.33 * bulk, 0.5, 0), 0.04)
-		_rb(torso, plate, Vector3(0.36, 0.12, 0.3), Vector3(0, 0.62, 0), 0.04)                          # collar
-	if st.get("friendly", false):
-		_rb(torso, Mat.emissive(Color(0.2, 0.5, 1.0), 1.5), Vector3(0.16, 0.05, 0.16), Vector3(0.27, 0.42, 0), 0.02)
-	_rb(torso, vest, Vector3(0.3, 0.38, 0.16), Vector3(0, 0.3, 0.24), 0.05)                            # pack
-	_rb(torso, webbing, Vector3(0.22, 0.12, 0.06), Vector3(0, 0.12, 0.3), 0.02)
+		# plate carrier: front & back plates, cummerbund, pouches, shoulder straps
+		_rb(torso, vest, Vector3(0.36 * bulk, 0.36, 0.07), Vector3(0, 0.3, -0.135 * bulk), 0.03)
+		_rb(torso, vest, Vector3(0.36 * bulk, 0.38, 0.07), Vector3(0, 0.31, 0.135 * bulk), 0.03)
+		_rb(torso, webbing, Vector3(0.44 * bulk, 0.16, 0.26 * bulk), Vector3(0, 0.2, 0), 0.04)
+		for x in [-0.12, 0.12]:
+			_rb(torso, strap, Vector3(0.06, 0.05, 0.3 * bulk), Vector3(x * bulk, 0.5, 0), 0.015)
+		if bulk == 1.0:
+			var n_mags := 3 if rng.randf() < 0.7 else 2
+			for k in n_mags:
+				var x := (k - (n_mags - 1) * 0.5) * 0.105
+				_rb(torso, webbing, Vector3(0.085, 0.13, 0.055), Vector3(x, 0.2, -0.19), 0.015)       # mag pouches
+				_rb(torso, metal, Vector3(0.06, 0.03, 0.03), Vector3(x, 0.28, -0.19), 0.008)         # mags peeking out
+			_rb(torso, webbing, Vector3(0.14, 0.09, 0.05), Vector3(0.0, 0.38, -0.18), 0.015)           # admin pouch
+			if rng.randf() < 0.6:
+				_rb(torso, black, Vector3(0.06, 0.12, 0.05), Vector3(-0.15, 0.4, -0.16), 0.015)            # radio
+				_part(torso, Shapes.tube(0.004, 0.003, 0.35), black, Vector3(-0.16, 0.62, 0.1), Vector3(0.25, 0, 0))   # antenna
+			if rng.randf() < 0.5:
+				_rb(torso, Mat.solid(Color(0.3, 0.26, 0.18), 0.8), Vector3(0.07, 0.1, 0.05), Vector3(0.15, 0.4, -0.17), 0.02)   # med pouch
+				_rb(torso, Mat.solid(Color(0.6, 0.1, 0.08), 0.8), Vector3(0.03, 0.03, 0.005), Vector3(0.15, 0.41, -0.196), 0.004)
+		else:
+			_rb(torso, plate, Vector3(0.5 * bulk, 0.48, 0.08), Vector3(0, 0.32, -0.21), 0.03)
+			_rb(torso, plate, Vector3(0.5 * bulk, 0.48, 0.08), Vector3(0, 0.32, 0.21), 0.03)
+			_rb(torso, plate, Vector3(0.22, 0.15, 0.34), Vector3(0.33 * bulk, 0.5, 0), 0.04)
+			_rb(torso, plate, Vector3(0.22, 0.15, 0.34), Vector3(-0.33 * bulk, 0.5, 0), 0.04)
+			_rb(torso, plate, Vector3(0.36, 0.12, 0.3), Vector3(0, 0.62, 0), 0.04)                      # collar
+	if friendly:
+		# allied markings: IR strobe on the shoulder, blue team band on both arms (added below), flag patch
+		_rb(torso, Mat.emissive(Color(0.2, 0.5, 1.0), 1.5), Vector3(0.05, 0.05, 0.05), Vector3(0.14, 0.52, 0.12), 0.015)
+	if not militia or rng.randf() < 0.4:
+		_rb(torso, vest, Vector3(0.3, 0.38, 0.16), Vector3(0, 0.3, 0.24), 0.05)                        # pack
+		_rb(torso, webbing, Vector3(0.22, 0.12, 0.06), Vector3(0, 0.12, 0.3), 0.02)
 
 	neck = Node3D.new()
 	neck.position.y = 0.56
 	torso.add_child(neck)
-	_part(neck, Shapes.capsule(0.055, 0.14), skin if st.face == "skin" else black, Vector3(0, 0.04, 0))
+	var masked: bool = st.face == "balaclava" or (militia and rng.randf() < 0.35)
+	_part(neck, Shapes.capsule(0.055, 0.14), skin if not masked and st.face != "visor" else black, Vector3(0, 0.04, 0))
 	var head := Node3D.new()
 	head.position.y = 0.13
 	neck.add_child(head)
-	var face_mat: Material = black if st.face == "balaclava" else skin
-	_ell(head, face_mat, Vector3(0.19, 0.24, 0.22), Vector3.ZERO)
-	_ell(head, face_mat, Vector3(0.12, 0.1, 0.1), Vector3(0, -0.07, -0.05))                            # jaw
-	if st.face != "balaclava":
-		_ell(head, skin, Vector3(0.03, 0.05, 0.05), Vector3(0, 0.0, -0.11))                            # nose
-		for x in [-0.098, 0.098]:
-			_ell(head, skin, Vector3(0.02, 0.06, 0.04), Vector3(x, 0.0, 0.0))                          # ears
-	if st.has("scarf"):
-		_ell(head, Mat.pbr("fabric", st.scarf, 0.95, 0.0, 3.0), Vector3(0.22, 0.1, 0.22), Vector3(0, -0.09, -0.01))
-	match st.face:
-		"skin", "scarf":
-			_rb(head, Mat.solid(Color(0.02, 0.02, 0.02), 0.1, 0.8), Vector3(0.17, 0.04, 0.03), Vector3(0, 0.025, -0.1), 0.012)
-		"balaclava":
-			_rb(head, Mat.solid(Color(0.5, 0.38, 0.32), 0.6), Vector3(0.12, 0.035, 0.02), Vector3(0, 0.025, -0.104), 0.01)
-	match st.head:
-		"helmet":
-			var h := _part(head, _sphere(0.14, true), helm_mat, Vector3(0, 0.02, 0))
-			h.scale = Vector3(1.05, 1.0, 1.12)
-			_part(head, Shapes.tube(0.148, 0.148, 0.025, 20), helm_mat, Vector3(0, 0.02, 0.0)).scale = Vector3(1.0, 1.0, 1.08)
-			_rb(head, black, Vector3(0.07, 0.045, 0.04), Vector3(0, 0.1, -0.13), 0.01)                   # NVG mount
-			_rb(head, Mat.solid(Color(0.08, 0.08, 0.08), 0.2, 0.6), Vector3(0.17, 0.05, 0.05), Vector3(0, 0.08, -0.115), 0.02)   # goggles on helmet
-			_rb(head, black, Vector3(0.03, 0.06, 0.08), Vector3(-0.145, 0.04, 0.0), 0.01)                # light/strobe
-			for x in [-0.1, 0.1]:
-				_part(head, Shapes.tube(0.006, 0.006, 0.14), strap, Vector3(x, -0.05, -0.02), Vector3(0, 0, 0.3 * sign(x)))    # chin strap
-		"cap":
-			_part(head, _sphere(0.122, true), cloth, Vector3(0, 0.03, 0))
-			_rb(head, cloth, Vector3(0.16, 0.015, 0.1), Vector3(0, 0.06, -0.12), 0.006)
-		"jugg":
-			_part(head, _sphere(0.17), plate, Vector3.ZERO).scale = Vector3(1, 1.05, 1.05)
-			_rb(head, Mat.solid(Color(0.05, 0.1, 0.12), 0.05, 1.0), Vector3(0.2, 0.06, 0.05), Vector3(0, 0.02, -0.15), 0.02)
+	_build_head(head, st, militia, masked, skin, hair, black, helm_mat, strap, cloth, dark, plate)
 
-	for s in [-1.0, 1.0]:
+	for sd in [-1.0, 1.0]:
 		var sh := Node3D.new()
-		sh.position = Vector3(0.235 * s * bulk, 0.5, 0)
-		_part(sh, Shapes.capsule(0.07 * bulk, 0.33), cloth, Vector3(0, -0.14, 0))
-		_rb(sh, webbing, Vector3(0.08, 0.06, 0.1), Vector3(0.05 * s, -0.08, 0), 0.015)              # shoulder pocket / patch
+		sh.position = Vector3(0.235 * sd * bulk, 0.5, 0)
+		_limb(sh, top_mat, 0.072 * bulk, 0.058 * bulk, 0.28)
+		if not militia:
+			_rb(sh, webbing, Vector3(0.08, 0.06, 0.1), Vector3(0.05 * sd, -0.08, 0), 0.015)            # shoulder pocket / patch
+		if friendly:
+			_part(sh, Shapes.tube(0.075, 0.075, 0.035, 12), Mat.solid(Color(0.15, 0.35, 0.85), 0.7), Vector3(0, -0.13, 0))   # team band
 		var el := Node3D.new()
 		el.position.y = -0.28
-		_part(el, Shapes.capsule(0.058 * bulk, 0.3), cloth, Vector3(0, -0.13, 0))
-		_part(el, Shapes.capsule(0.05, 0.11), glove, Vector3(0, -0.29, 0))
-		_rb(el, glove, Vector3(0.07, 0.03, 0.09), Vector3(0, -0.33, -0.02), 0.012)                    # fingers
+		var rolled: bool = militia and rng.randf() < 0.3
+		_limb(el, top_mat if not rolled else skin, 0.058 * bulk, 0.046 * bulk, 0.24)
+		# glove: palm + thumb + curled fingers
+		_ell(el, glove, Vector3(0.075, 0.1, 0.05), Vector3(0, -0.29, -0.005))
+		_ell(el, glove, Vector3(0.03, 0.06, 0.03), Vector3(-0.035 * sd, -0.27, -0.03))
+		_rb(el, glove, Vector3(0.07, 0.035, 0.06), Vector3(0, -0.335, -0.02), 0.015)
 		sh.add_child(el)
 		torso.add_child(sh)
 		arms.append({"sh": sh, "el": el})
@@ -290,11 +330,82 @@ func _build() -> void:
 		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 
+## Head: a face with brow, eye shadow, nose, mouth and ears (or a mask), optional beard, and headgear
+## that varies per soldier within the unit's style.
+func _build_head(head: Node3D, st: Dictionary, militia: bool, masked: bool, skin: Material, hair: Material, black: Material,
+		helm_mat: Material, strap: Material, cloth: Material, dark: Material, plate: Material) -> void:
+	var visor: bool = st.face == "visor"
+	var face_mat: Material = black if masked or visor else skin
+	_ell(head, face_mat, Vector3(0.18, 0.235, 0.215), Vector3.ZERO)
+	_ell(head, face_mat, Vector3(0.13, 0.1, 0.11), Vector3(0, -0.075, -0.045))                          # jaw
+	if not masked and not visor:
+		_ell(head, skin, Vector3(0.028, 0.055, 0.05), Vector3(0, -0.005, -0.112))                        # nose
+		_rb(head, skin, Vector3(0.15, 0.022, 0.04), Vector3(0, 0.037, -0.094), 0.01)                     # brow ridge
+		for x in [-0.038, 0.038]:
+			_ell(head, dark, Vector3(0.036, 0.018, 0.016), Vector3(x, 0.016, -0.1035))                   # eyes in shadow
+			_ell(head, Mat.solid(Color(0.75, 0.72, 0.68), 0.3), Vector3(0.012, 0.009, 0.006), Vector3(x, 0.016, -0.111))   # eye glint
+			_rb(head, hair, Vector3(0.046, 0.011, 0.014), Vector3(x, 0.049, -0.112), 0.004)             # eyebrows
+		_rb(head, Mat.solid(Color(0.3, 0.15, 0.13), 0.6), Vector3(0.048, 0.009, 0.012), Vector3(0, -0.062, -0.103), 0.003)   # mouth
+		for x in [-0.092, 0.092]:
+			_ell(head, skin, Vector3(0.022, 0.055, 0.04), Vector3(x, 0.0, 0.0))                          # ears
+		if rng.randf() < (0.6 if militia else 0.3):
+			_ell(head, hair, Vector3(0.14, 0.09, 0.1), Vector3(0, -0.085, -0.05))                         # beard
+			_rb(head, hair, Vector3(0.06, 0.012, 0.015), Vector3(0, -0.04, -0.104), 0.005)              # moustache
+	elif masked:
+		_rb(head, Mat.solid(Color(0.45, 0.33, 0.27), 0.6), Vector3(0.12, 0.034, 0.02), Vector3(0, 0.022, -0.102), 0.01)   # eye slit
+		_ell(head, dark, Vector3(0.1, 0.014, 0.01), Vector3(0, 0.022, -0.11))
+	if st.has("scarf") and (not militia or rng.randf() < 0.6):
+		_ell(head, Mat.pbr("fabric", st.scarf, 0.95, 0.0, 3.0), Vector3(0.22, 0.1, 0.22), Vector3(0, -0.1, -0.01))
+	var gear: String = st.head
+	if militia:
+		gear = _pick(["cap", "beanie", "none", "shemagh", "cap", "helmet_old"])
+	elif style == "rifleman" and rng.randf() < 0.25:
+		gear = "boonie"
+	match gear:
+		"helmet", "helmet_old":
+			var hm: Material = helm_mat if gear == "helmet" else Mat.solid(Color(0.26, 0.28, 0.2), 0.75)
+			var h := _part(head, _sphere(0.14, true), hm, Vector3(0, 0.02, 0))
+			h.scale = Vector3(1.05, 1.0, 1.12)
+			_part(head, Shapes.tube(0.148, 0.148, 0.025, 20), hm, Vector3(0, 0.02, 0.0)).scale = Vector3(1.0, 1.0, 1.08)
+			if gear == "helmet":
+				_rb(head, black, Vector3(0.07, 0.045, 0.04), Vector3(0, 0.1, -0.13), 0.01)               # NVG mount
+				if rng.randf() < 0.6:
+					_rb(head, Mat.solid(Color(0.08, 0.08, 0.08), 0.2, 0.6), Vector3(0.17, 0.05, 0.05), Vector3(0, 0.08, -0.115), 0.02)   # goggles on helmet
+				if style == "friendly" or rng.randf() < 0.4:
+					for x in [-0.1, 0.1]:
+						_ell(head, black, Vector3(0.05, 0.08, 0.07), Vector3(x * 1.02, 0.0, 0.0))           # comms headset
+				_rb(head, black, Vector3(0.03, 0.06, 0.08), Vector3(-0.145, 0.04, 0.0), 0.01)            # light/strobe
+			for x in [-0.1, 0.1]:
+				_part(head, Shapes.tube(0.006, 0.006, 0.14), strap, Vector3(x, -0.05, -0.02), Vector3(0, 0, 0.3 * sign(x)))    # chin strap
+		"cap":
+			var cm := cloth if rng.randf() < 0.5 else Mat.solid(_pick([Color(0.1, 0.1, 0.1), Color(0.3, 0.27, 0.2), Color(0.18, 0.22, 0.16)]), 0.85)
+			_part(head, _sphere(0.12, true), cm, Vector3(0, 0.03, 0))
+			_rb(head, cm, Vector3(0.15, 0.015, 0.1), Vector3(0, 0.055, -0.12), 0.006, Vector3(-0.15, 0, 0))
+		"beanie":
+			var bm := Mat.solid(_pick([Color(0.08, 0.08, 0.08), Color(0.22, 0.24, 0.17), Color(0.3, 0.12, 0.1)]), 0.95)
+			_part(head, _sphere(0.118), bm, Vector3(0, 0.045, 0.005)).scale = Vector3(1.0, 0.85, 1.05)
+		"boonie":
+			_part(head, _sphere(0.12, true), cloth, Vector3(0, 0.035, 0))
+			_part(head, Shapes.tube(0.2, 0.2, 0.012, 20), cloth, Vector3(0, 0.04, 0))
+		"shemagh":
+			var sm := Mat.pbr("fabric", _pick([Color(0.55, 0.5, 0.4), Color(0.45, 0.1, 0.1), Color(0.2, 0.2, 0.2)]), 0.95, 0.0, 3.0)
+			_part(head, _sphere(0.125), sm, Vector3(0, 0.03, 0.01)).scale = Vector3(1.05, 0.95, 1.05)
+			_ell(head, sm, Vector3(0.22, 0.11, 0.23), Vector3(0, -0.09, 0))
+		"none":
+			_part(head, _sphere(0.112, true), hair, Vector3(0, 0.025, 0.008)).scale = Vector3(1.0, 0.8, 1.05)   # short hair
+		"jugg":
+			_part(head, _sphere(0.17), plate, Vector3.ZERO).scale = Vector3(1, 1.05, 1.05)
+			_rb(head, Mat.solid(Color(0.05, 0.1, 0.12), 0.05, 1.0), Vector3(0.2, 0.06, 0.05), Vector3(0, 0.02, -0.15), 0.02)
+	if not militia and not masked and not visor and gear != "jugg" and rng.randf() < 0.3:
+		_rb(head, Mat.solid(Color(0.02, 0.02, 0.02), 0.1, 0.8), Vector3(0.16, 0.035, 0.03), Vector3(0, 0.02, -0.105), 0.012)   # glasses
+
+
 static var _pm: StandardMaterial3D
 static func _plain_mat() -> StandardMaterial3D:
 	if _pm == null:
 		_pm = StandardMaterial3D.new()
 		_pm.vertex_color_use_as_albedo = true
+		_pm.vertex_color_is_srgb = true          # baked colours are sRGB like every other albedo (else faces render near-white)
 		_pm.roughness = 0.75
 	return _pm
 

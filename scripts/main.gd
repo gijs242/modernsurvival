@@ -57,7 +57,7 @@ func _ready() -> void:
 	if Net.args.has("join"):
 		name_edit.text = Net.player_name
 		_join(str(Net.args.join), Net.port)
-	elif Net.args.has("autotest") or Net.args.has("shots") or Net.args.has("selftest") or Net.args.has("perfprobe") or Net.args.has("guns"):
+	elif Net.args.has("autotest") or Net.args.has("shots") or Net.args.has("selftest") or Net.args.has("perfprobe") or Net.args.has("guns") or Net.args.has("lineup"):
 		_start_sp()
 
 
@@ -696,7 +696,7 @@ var _fg_cool := 8.0
 func _fps_guard(dt: float) -> void:
 	if game == null or hud == null or Net.is_dedicated() or get_tree().paused:
 		return
-	if Net.args.has("perfprobe") or Net.args.has("shots") or Net.args.has("guns") or Net.args.has("autotest") or Net.args.has("selftest"):
+	if Net.args.has("perfprobe") or Net.args.has("shots") or Net.args.has("guns") or Net.args.has("lineup") or Net.args.has("autotest") or Net.args.has("selftest"):
 		return
 	_fg_cool -= dt
 	if _fg_cool > 0.0:                 # let the level settle (shader compiles, first spawns)
@@ -736,6 +736,8 @@ func _process(dt: float) -> void:
 		_selftest(dt)
 	elif Net.args.has("guns"):
 		_guns(dt)
+	elif Net.args.has("lineup"):
+		_lineup(dt)
 	elif Net.args.has("shots"):
 		_shots(dt)
 	elif autotest_t > 0.0:
@@ -1253,3 +1255,48 @@ func _capture_to(dir: String, name: String) -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
 	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, name])
 	print("[guns] saved ", name)
+
+
+## --lineup DIR: every enemy type and two teammates in a row, photographed from the front and close up.
+var _lu_f := 0
+func _lineup(_dt: float) -> void:
+	if game == null:
+		return
+	var lp: Player = game.player_nodes.get(game.local_id)
+	var p: Dictionary = game.P.get(game.local_id, {})
+	if lp == null or p.is_empty():
+		return
+	p.hp = 100.0
+	game.timer = 99.0
+	_lu_f += 1
+	var sp: Vector3 = game.map.player_spawns[0]
+	var yaw := -float(game.map.get_meta("theta", 0.0)) + PI / 2
+	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
+	var right := Vector3(-fwd.z, 0, fwd.x)
+	var cam_pos := sp if _lu_f <= 40 else sp + fwd * 4.3 - right * 1.6
+	lp.global_position = cam_pos
+	p.pos = cam_pos
+	lp.yaw = yaw if _lu_f <= 40 else yaw + 0.35
+	lp.pitch = -0.05 if _lu_f <= 40 else -0.12
+	lp.force_ads = 0.0
+	if _lu_f == 5:
+		var types := ["grunt", "grunt", "grunt", "rifleman", "rifleman", "shotgunner", "rusher", "sniper", "grenadier", "heavy", "shield"]
+		for j in types.size():
+			game._spawn_enemy(types[j])
+			var e: Enemy = game.enemies.values()[game.enemies.size() - 1]
+			e.set_physics_process(false)
+			e.global_position = sp + fwd * 6.0 + right * (j - (types.size() - 1) * 0.5) * 0.95
+			e.rotation.y = yaw + PI
+			e.model._act = 0
+		for j in 2:
+			var m := Soldier.new()
+			m.look_seed = j + 2
+			m.setup("friendly", ["ar", "lmg"][j])
+			game.add_child(m)
+			m.global_position = sp + fwd * 3.2 + right * (j * 1.0 - 0.5)
+			m.rotation.y = yaw + PI
+	if _lu_f == 40:
+		_capture_to(str(Net.args.lineup), "lineup")
+	if _lu_f == 60:
+		_capture_to(str(Net.args.lineup), "lineup_close")
+		get_tree().quit(0)

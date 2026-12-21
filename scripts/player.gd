@@ -247,6 +247,7 @@ func apply_state(ps: Dictionary, now: float) -> void:
 		if model:
 			model.queue_free()
 		model = Soldier.new()
+		model.look_seed = peer_id
 		model.setup("friendly", ps.cur)
 		add_child(model)
 		model_gun = ps.cur
