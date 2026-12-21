@@ -3,10 +3,13 @@ extends RefCounted
 ## Procedural rounded shapes (instead of hard boxes). Meshes are cached by parameters.
 
 static var _cache := {}
+## Low graphics presets: coarser rounded shapes (soldiers are built from dozens of them).
+static var lite := false
 
 
 ## Box with rounded edges and corners. `radius` is clamped to half the smallest side.
 static func rounded_box(size: Vector3, radius := 0.02, seg := 3) -> ArrayMesh:
+	seg = mini(seg, 1 if lite else 2)            # 3 segments = ~770 triangles a box; 2 looks the same at game distances
 	var key := "rb:%s:%s:%s" % [size, radius, seg]
 	if _cache.has(key):
 		return _cache[key]
@@ -83,6 +86,8 @@ static func _edge_t(t: float) -> float:
 
 
 static func capsule(r: float, h: float, seg := 12) -> CapsuleMesh:
+	if lite:
+		seg = mini(seg, 8)
 	var key := "cap:%s:%s:%s" % [r, h, seg]
 	if _cache.has(key):
 		return _cache[key]
@@ -90,12 +95,14 @@ static func capsule(r: float, h: float, seg := 12) -> CapsuleMesh:
 	c.radius = r
 	c.height = max(h, r * 2.0)
 	c.radial_segments = seg
-	c.rings = 6
+	c.rings = 3 if lite else 6
 	_cache[key] = c
 	return c
 
 
 static func ellipsoid(size: Vector3, seg := 16) -> SphereMesh:
+	if lite:
+		seg = mini(seg, 10)
 	var key := "el:%s:%s" % [size, seg]
 	if _cache.has(key):
 		return _cache[key]

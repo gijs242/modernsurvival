@@ -19,6 +19,20 @@ const STYLES := {
 
 static var _camo_shader: Shader
 static var _camo_mats := {}
+## Low presets: every material of a body part is baked into one vertex-coloured mesh (a soldier then draws in
+## ~12 calls instead of ~45).
+static var lite := false
+## Soldiers further than this from the camera stop casting sun shadows (set from the graphics preset).
+static var shadow_range := 50.0
+var _meshes: Array = []
+var _sh_on := true
+
+static func apply_quality(q: int) -> void:
+	lite = q <= 0
+	Shapes.lite = q <= -1
+	shadow_range = [10.0, 16.0, 25.0, 35.0, 50.0, 70.0][clampi(q + 2, 0, 5)]
+
+var _sh_t := 0.0
 
 var style: String
 var gun_id: String
@@ -119,8 +133,8 @@ func _sphere(r: float, hemi := false) -> SphereMesh:
 	s.radius = r
 	s.height = r * (1.0 if hemi else 2.0)
 	s.is_hemisphere = hemi
-	s.radial_segments = 16
-	s.rings = 8
+	s.radial_segments = 10 if lite else 16
+	s.rings = 5 if lite else 8
 	return s
 
 
@@ -326,7 +340,8 @@ func _build() -> void:
 	if style == "shield":
 		_build_shield(torso)
 	_merge_parts(self)
-	for mi in find_children("*", "MeshInstance3D", true, false):
+	_meshes = find_children("*", "MeshInstance3D", true, false)
+	for mi in _meshes:
 		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 
@@ -412,8 +427,25 @@ static func _plain_mat() -> StandardMaterial3D:
 
 static func _plain(m: Material) -> bool:
 	var sm := m as StandardMaterial3D
+	if lite:
+		if m is ShaderMaterial:
+			return true
+		return sm != null and not sm.emission_enabled and sm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED
 	return sm != null and sm.albedo_texture == null and sm.normal_texture == null and not sm.emission_enabled \
 		and sm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and sm.metallic < 0.5
+
+
+## The colour a material bakes to when merged into vertex colours (textured fabrics are darker than their tint).
+static func _flat_color(m: Material) -> Color:
+	if m is ShaderMaterial:
+		var sh := m as ShaderMaterial
+		var c := Color.BLACK
+		for k in ["c0", "c1", "c2", "c3"]:
+			var v = sh.get_shader_parameter(k)
+			c += (v as Color) if v is Color else Color(0.3, 0.3, 0.3)
+		return c / 4.0
+	var sm := m as StandardMaterial3D
+	return sm.albedo_color * (0.6 if sm.albedo_texture else 1.0)
 
 
 ## ~60 little meshes per soldier cost ~60 draw calls (more with shadows). Each body segment's pieces that share
@@ -440,7 +472,7 @@ func _merge_parts(node: Node) -> void:
 		for mi in list:
 			var m: Mesh = (mi as MeshInstance3D).mesh
 			var xf: Transform3D = (mi as MeshInstance3D).transform
-			var col: Color = (mi.material_override as StandardMaterial3D).albedo_color if key is String else Color.WHITE
+			var col: Color = _flat_color(mi.material_override) if key is String else Color.WHITE
 			var arr := m.surface_get_arrays(0)
 			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 			var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
@@ -770,6 +802,18 @@ func add_wound(from_dir: Vector3, zone: int) -> void:
 func _process(dt: float) -> void:
 	if dead:
 		_animate_death(dt)
+	# far soldiers stop casting sun shadows (each one is drawn again in every shadow cascade)
+	_sh_t -= dt
+	if _sh_t <= 0.0 and not _meshes.is_empty():
+		_sh_t = 0.4 + randf() * 0.2
+		var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+		if cam:
+			var on := global_position.distance_squared_to(cam.global_position) < shadow_range * shadow_range
+			if on != _sh_on:
+				_sh_on = on
+				for mi in _meshes:
+					if is_instance_valid(mi):
+						(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func muzzle_flash() -> void:

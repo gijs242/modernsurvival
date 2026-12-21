@@ -51,6 +51,7 @@ var grass_polys: Array = []
 var _dark_fix: StandardMaterial3D
 var flicker: Array = []        # light ids of failing tubes that stutter (shop interiors)
 var room_sounds: Array = []    # AudioStreamPlayer3D loops that need mains power (fridges, music, tubes)
+var no_shadow := {}            # merged materials that never see the sun (shop interiors under their ceilings)
 
 
 func _box(kind: String, cx: float, cz: float, w: float, d: float, h: float, y0 := 0.0, extra := {}) -> Dictionary:
@@ -319,7 +320,7 @@ func _flush_merge() -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = st.commit()
 		mi.material_override = mat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if no_shadow.has(mat) else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		static_root.add_child(mi)
 	_merge.clear()
 

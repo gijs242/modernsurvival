@@ -543,6 +543,9 @@ func mat(key: String) -> Material:
 				r = Mat.pbr("fabric", Color.from_string(key.substr(6), Color.GRAY), 0.95, 0.0, 3.0)
 			else:
 				r = Mat.solid(Color.MAGENTA, 0.5)
+	# own copy (Mat caches are shared map-wide), kept out of the sun's shadow maps: these rooms have ceilings
+	r = r.duplicate()
+	m.no_shadow[r] = true
 	mats[key] = r
 	return r
 

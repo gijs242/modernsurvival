@@ -129,6 +129,10 @@ func _flush() -> void:
 		for part in parts:
 			var mesh: Mesh = part[0]
 			var lxf: Transform3D = part[1]
+			# Potato: purely decorative small clutter (nothing you can hide behind) is left out: each kind is a draw call
+			if m.quality <= -2 and colliders.get(name, "") == "" and not name.begins_with("tree:") \
+					and mesh.get_aabb().size.y * (xfs[0] as Transform3D).basis.get_scale().y < 1.2:
+				continue
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.mesh = mesh

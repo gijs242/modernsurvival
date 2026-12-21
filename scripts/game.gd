@@ -17,6 +17,7 @@ func setup(p_quality: int, p_map := "yard") -> void:
 	diff = Defs.DIFFICULTY[diff_id]
 	is_server = multiplayer.is_server()
 	local_id = multiplayer.get_unique_id()
+	Soldier.apply_quality(quality)
 	map = GameMap.new()
 	map.name = "Map"
 	add_child(map)

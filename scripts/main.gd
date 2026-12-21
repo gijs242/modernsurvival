@@ -50,7 +50,7 @@ func _ready() -> void:
 	_build_pause()
 	_build_over()
 	Net.connected.connect(_on_connected)
-	Net.failed.connect(func(msg): _set_status(msg, true); _show_menu())
+	Net.failed.connect(func(msg): print("[net] ", msg); _set_status(msg, true); _show_menu())
 	Net.disconnected.connect(func(): _end_session(); _set_status("Disconnected from server", true))
 	if Net.args.has("autotest"):
 		autotest_t = float(Net.args.get("autotest", 30)) if str(Net.args.autotest) != "true" else 30.0
@@ -59,6 +59,8 @@ func _ready() -> void:
 		_join(str(Net.args.join), Net.port)
 	elif Net.args.has("host"):
 		name_edit.text = Net.player_name
+		if Net.args.has("port"):
+			port_edit.text = str(Net.port)
 		_host()
 	elif Net.args.has("autotest") or Net.args.has("shots") or Net.args.has("selftest") or Net.args.has("perfprobe") or Net.args.has("guns") or Net.args.has("lineup") or Net.args.has("rooms") or Net.args.has("perfstats"):
 		_start_sp()
@@ -725,6 +727,7 @@ func _fps_guard(dt: float) -> void:
 		Settings.set_val("quality", q)
 		_apply_window_settings()
 		game.map.apply_quality(q)
+		Soldier.apply_quality(q)
 		game.quality = q
 		if quality_opt:
 			quality_opt.selected = q + 2
@@ -1110,7 +1113,15 @@ func _selftest(dt: float) -> void:
 					var gun: Node3D = lp.vm.get_meta("gun")
 					var cam := lp.vm_cam
 					var centre := cam.get_viewport().get_visible_rect().size * 0.5
-					var pt := cam.unproject_position(gun.global_transform * Vector3(0, 0 if gun.has_meta("custom") else 0.11, -1.5))
+					var wid: String = _st_weapons[_st_wi - 1]
+					var cal := WeaponModel.sight_calib(wid, gun, 0.0) if WeaponModel.IRONS.has(wid) else {}
+					var aim_pt: Vector3 = Vector3(0, 0 if gun.has_meta("custom") else 0.11, -1.5)
+					for k in WeaponModel._calib:            # the calibration the viewmodel actually used (keyed by eye relief)
+						if String(k).begins_with(wid + ":"):
+							cal = WeaponModel._calib[k]
+					if not cal.is_empty():
+						aim_pt = cal.front                   # iron sights: the tip of the front sight must sit on the centre
+					var pt := cam.unproject_position(gun.global_transform * aim_pt)
 					var err := pt.distance_to(centre)
 					_st_check("sight line centred: %s" % _st_weapons[_st_wi - 1], err < 2.0 or lp.scope_view(), "error=%.2f px%s" % [err, " (scoped)" if lp.scope_view() else ""])
 				if _st_wi >= _st_weapons.size():
@@ -1378,6 +1389,14 @@ func _perfstats(_dt: float) -> void:
 	p.pos = v[0]
 	lp.yaw = v[1]
 	lp.pitch = 0.0
+	if _ps_f == 29:
+		var mis := game.map.static_root.find_children("*", "MeshInstance3D", true, false)
+		var by := {}
+		for mi in mis:
+			var pn := String(mi.get_parent().name)
+			by[pn] = int(by.get(pn, 0)) + 1
+		print("[perfstats] glass panes %d, lights %d, mesh instances %d, multimesh %d" % [game.map.glass.size(), game.map.lights.size(), mis.size(),
+			game.map.find_children("*", "MultiMeshInstance3D", true, false).size()])
 	if _ps_f == 30 and game.enemies.is_empty():
 		for j in 12:
 			game._spawn_enemy(["rifleman", "grunt", "shotgunner", "heavy"][j % 4])

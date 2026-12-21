@@ -77,7 +77,9 @@ func _server_info(m: String, d := "regular") -> void:
 func is_dedicated() -> bool:
 	if OS.has_feature("dedicated_server"):
 		return true
-	var dev_mode := args.has("autotest") or args.has("selftest") or args.has("shots") or args.has("join") or args.has("host")
+	var dev_mode := false
+	for k in ["autotest", "selftest", "shots", "join", "host", "guns", "lineup", "rooms", "perfstats", "perfprobe"]:
+		dev_mode = dev_mode or args.has(k)
 	return args.has("server") or DisplayServer.get_name() == "headless" and not dev_mode
 
 
