@@ -13,7 +13,7 @@ const EYE_CR := 1.05
 const EYE_DOWN := 0.45
 
 ## Damage kept after punching through a surface (0 = stops the bullet).
-const PENETRATION := {"glass": 0.9, "wood": 0.65, "metal": 0.5, "plaster": 0.6}
+const PENETRATION := {"glass": 0.9, "wood": 0.65, "metal": 0.5, "plaster": 0.6, "fabric": 0.92}
 
 const HIP := {"pistol": Vector3(0.14, -0.15, -0.3), "launcher": Vector3(0.2, -0.17, -0.32)}
 const HIP_DEFAULT := Vector3(0.15, -0.16, -0.3)
@@ -42,6 +42,9 @@ var vm_cache := {}
 var vm_key := ""
 var force_ads := -1.0      # tests: hold aim-down-sights
 var muzzle_light: OmniLight3D
+var vm_sun: DirectionalLight3D
+var vm_env: Environment
+var vm_flash: OmniLight3D
 var shape: CollisionShape3D
 var yaw := 0.0
 var pitch := 0.0
@@ -153,8 +156,9 @@ func _setup_local() -> void:
 	cam.current = true
 	add_child(cam)
 
-	# Viewmodel overlay: a second camera in a transparent SubViewport sharing the world,
-	# rendering only layer 2, so the gun never clips into walls.
+	# Viewmodel overlay: a second camera in a transparent SubViewport with its OWN tiny world (just the gun,
+	# hands and their lights), so the gun never clips into walls and the level (and its sun shadow maps) isn't
+	# rendered a second time for it. Its lights follow the real sun, dim indoors and flash with the muzzle.
 	vm_view = SubViewportContainer.new()
 	vm_view.stretch = true
 	vm_view.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -165,6 +169,10 @@ func _setup_local() -> void:
 	sv.use_taa = false
 	sv.handle_input_locally = false
 	sv.positional_shadow_atlas_size = 0
+	sv.own_world_3d = true
+	if game.quality < 0:
+		sv.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
+		sv.scaling_3d_scale = 0.7
 	vm_view.add_child(sv)
 	vm_cam = Camera3D.new()
 	vm_cam.fov = 58.0
@@ -186,22 +194,32 @@ func _setup_local() -> void:
 	env.adjustment_saturation = game.map.env.adjustment_saturation
 	vm_cam.environment = env
 	sv.add_child(vm_cam)
-	# soft key light on the viewmodel only (layer 2), so the gun and gloves read in dark rooms too
+	# soft key light that moves with the view, so the gun and gloves always read
 	var vm_light := DirectionalLight3D.new()
-	vm_light.light_cull_mask = 2
 	vm_light.light_energy = 0.55
 	vm_light.light_color = Color(1.0, 0.96, 0.9)
 	vm_light.shadow_enabled = false
 	vm_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	vm_light.rotation = Vector3(-0.7, 0.6, 0.0)
-	cam.add_child(vm_light)
+	vm_cam.add_child(vm_light)
+	# the sun, as seen by the viewmodel (no shadows; dimmed indoors)
+	vm_sun = DirectionalLight3D.new()
+	vm_sun.shadow_enabled = false
+	vm_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	sv.add_child(vm_sun)
+	vm_env = env
 	var layer: CanvasLayer = get_tree().root.get_node("Main/ViewLayer")
 	layer.add_child(vm_view)
 
 	vm_root = Node3D.new()
 	vm_root.name = "VM"
-	add_child(vm_root)
-	vm_root.top_level = true
+	sv.add_child(vm_root)
+	vm_flash = OmniLight3D.new()
+	vm_flash.light_color = Color(1.0, 0.72, 0.4)
+	vm_flash.omni_range = 1.5
+	vm_flash.light_energy = 0.0
+	vm_flash.position = Vector3(0.1, -0.05, -0.7)
+	vm_root.add_child(vm_flash)
 	muzzle_light = OmniLight3D.new()
 	muzzle_light.light_color = Color(1.0, 0.72, 0.4)
 	muzzle_light.omni_range = 7.0
@@ -495,10 +513,16 @@ func _update_camera(dt: float) -> void:
 	vm_cam.global_transform = cam.global_transform
 	vm_root.global_transform = cam.global_transform
 	vm_cam.fov = lerpf(58.0, 48.0, ads)
+	var sun: DirectionalLight3D = game.map.sun
+	vm_sun.global_transform = sun.global_transform
+	vm_sun.light_color = sun.light_color
+	vm_sun.light_energy = sun.light_energy * lerpf(0.75, 0.15, Sfx.indoor_k)
+	vm_env.ambient_light_energy = game.map.env.ambient_light_energy * 1.6 * lerpf(1.0, 0.75, Sfx.indoor_k)
 	if flash_t > 0.0:
 		flash_t -= dt
 		if flash_t <= 0.0:
 			muzzle_light.light_energy = 0.0
+			vm_flash.light_energy = 0.0
 	Sfx.start_ambience()
 
 
@@ -916,6 +940,7 @@ func _muzzle_fx(pos: Vector3, fwd: Vector3) -> void:
 		get_tree().create_timer(0.045).timeout.connect(func(): f.visible = false)
 	muzzle_light.global_position = pos
 	muzzle_light.light_energy = 2.5
+	vm_flash.light_energy = 3.0
 	flash_t = 0.05
 	game.fx.muzzle_smoke(pos, fwd)
 

@@ -23,6 +23,8 @@ uniform float grime_height = 1.1;     // metres above the base of a wall that ge
 uniform float grime_strength = 0.38;
 uniform vec3 grime_color : source_color = vec3(0.28, 0.24, 0.19);
 uniform float base_y = 0.0;
+// Potato / Performance presets: one planar texture sample per map, no normal map, no noise (set from GameMap)
+global uniform bool world_low;
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -52,6 +54,18 @@ void vertex() {
 
 void fragment() {
 	vec3 n = normalize(wnrm);
+	if (world_low) {
+		vec3 an = abs(n);
+		vec2 uv = (an.y > 0.6 ? wpos.xz : (an.x > an.z ? wpos.zy : wpos.xy)) * scale;
+		vec3 alb_l = texture(albedo_tex, uv).rgb;
+		if (grime_height > 0.0) {
+			float g = (1.0 - smoothstep(0.35, 0.7, an.y)) * (1.0 - smoothstep(0.0, grime_height, wpos.y - base_y)) * grime_strength * 0.7;
+			alb_l = mix(alb_l, alb_l * grime_color * 2.2, g);
+		}
+		ALBEDO = alb_l * tint.rgb;
+		ROUGHNESS = clamp(texture(rough_tex, uv).r * rough_mult, 0.02, 1.0);
+		METALLIC = metallic;
+	} else {
 	vec3 w = pow(abs(n), vec3(sharpness));
 	w /= (w.x + w.y + w.z);
 	vec2 uvx = wpos.zy * scale;
@@ -91,4 +105,5 @@ void fragment() {
 	METALLIC = metallic;
 	AO = ao;
 	AO_LIGHT_AFFECT = 0.35;
+	}
 }

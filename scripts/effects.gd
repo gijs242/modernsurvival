@@ -17,6 +17,8 @@ var decals: Array = []
 var di := 0
 var lights: Array = []
 var li := 0
+var noise_t := 0.0          # last loud thing (shot / explosion), for things that react to it (birds)
+var noise_pos := Vector3.ZERO
 var casings: Array = []
 var ci := 0
 var debris: Array = []
@@ -200,6 +202,8 @@ func particle(add: bool, pos: Vector3, vel: Vector3, size: float, grow: float, l
 
 
 func tracer(from: Vector3, to: Vector3, color := Color(4.0, 3.0, 1.6, 0.85), width := 0.02, speed := 420.0) -> void:
+	noise_t = Time.get_ticks_msec() / 1000.0
+	noise_pos = from
 	var len := from.distance_to(to)
 	if len < 0.5:
 		return
@@ -270,6 +274,8 @@ func muzzle_smoke(pos: Vector3, dir: Vector3) -> void:
 
 
 func explosion(pos: Vector3, r := 6.0) -> void:
+	noise_t = Time.get_ticks_msec() / 1000.0
+	noise_pos = pos
 	var s := r / 6.0
 	light(pos + Vector3.UP, 16.0 * s, 0.4, Color(1.0, 0.6, 0.3), 26.0 * s)
 	particle(true, pos + Vector3(0, 0.6, 0), Vector3.ZERO, 2.0 * s, 8.0 * s, 0.18, Color(4.0, 3.2, 2.0, 1))

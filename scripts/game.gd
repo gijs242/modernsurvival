@@ -25,6 +25,11 @@ func setup(p_quality: int, p_map := "yard") -> void:
 	fx = Effects.new()
 	fx.name = "Effects"
 	add_child(fx)
+	if not Net.is_dedicated() and p_map == "liekeblom":
+		var life := AmbientLife.new()
+		life.name = "AmbientLife"
+		add_child(life)
+		life.setup(self as Game, quality)
 	players_root = Node3D.new()
 	players_root.name = "Players"
 	add_child(players_root)
@@ -74,8 +79,15 @@ func c_events(list: Array) -> void:
 		_on_event(e)
 
 
+## Snapshots travel zstd-compressed: Godot's Dictionary encoding repeats every key name, which compresses
+## ~3x, keeping a 4-player, 40-enemy snapshot inside one network packet (no fragmentation, so no lost updates).
 @rpc("authority", "call_remote", "unreliable_ordered")
-func c_snap(s: Dictionary) -> void:
+func c_snap(raw_size: int, z: PackedByteArray) -> void:
+	if raw_size <= 0 or raw_size > 1 << 20:
+		return
+	var s = bytes_to_var(z.decompress(raw_size, FileAccess.COMPRESSION_ZSTD))
+	if not s is Dictionary:
+		return
 	_snaps_rx += 1
 	if _snaps_rx == 1 and Net.args.has("buildlog"):
 		print("[game] first snapshot received")
@@ -96,6 +108,7 @@ func _handle(id: int, m: Dictionary) -> void:
 		if Net.args.has("buildlog"):
 			print("[game] join from %d" % id)
 		_add_player(id, str(m.get("name", "Soldier")))
+		force_full = 3                    # everyone (and the newcomer) gets every player's full state
 		return
 	if not P.has(id):
 		return
@@ -310,9 +323,15 @@ func _physics_process(dt: float) -> void:
 		if snap_t <= 0.0:
 			snap_t = 1.0 / SNAP_HZ
 			var s := _snapshot()
+			var peers := _remote_joined()
+			if not peers.is_empty():
+				var raw := var_to_bytes(s)
+				var z := raw.compress(FileAccess.COMPRESSION_ZSTD)
+				if Net.args.has("netlog") and _snap_n % 40 == 0:
+					print("[net] snapshot %d bytes -> %d compressed (%d players, %d enemies)" % [raw.size(), z.size(), s.players.size(), enemies.size()])
+				for pid in peers:
+					c_snap.rpc_id(pid, raw.size(), z)
 			_apply_snapshot(s)
-			for pid in _remote_joined():
-				c_snap.rpc_id(pid, s)
 
 
 func _process(dt: float) -> void:

@@ -352,7 +352,7 @@ func _glass_mat() -> StandardMaterial3D:
 var _fm: Material
 func _floor_mat() -> Material:
 	if _fm == null:
-		_fm = Mat.world("mall_floor", Color(0.93, 0.93, 0.93), 0.75, 0.22, 0.0, 0.0, false)
+		_fm = Mat.world("mall_floor", Color(0.66, 0.65, 0.62), 0.75, 0.3, 0.0, 0.0, false)   # terrazzo grey: white tiles blew out in daylight
 	return _fm
 
 
@@ -448,6 +448,9 @@ func _mall_interior() -> void:
 func _shop(s: Dictionary, armory: bool) -> void:
 	var c := _v(s.center)
 	var kind: String = s.kind
+	var theme := ShopInteriors.theme_of(s)
+	if not armory and s.door != null and theme != "" and theme != "supermarket":
+		return              # furnished and lit by ShopInteriors (each unit has its own look)
 	var light := OmniLight3D.new()
 	light.light_color = Color(1.0, 0.96, 0.9)
 	light.light_energy = 1.4

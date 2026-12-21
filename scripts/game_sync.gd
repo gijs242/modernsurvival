@@ -2,16 +2,47 @@ class_name GameSync
 extends GameWaves
 ## Game session, part 4 of 5: building snapshots on the server and applying them on every peer.
 
+## Snapshots go out 20 times a second, unreliably, so they must stay under one network packet (~1.4 KB) or
+## they get fragmented (one lost fragment = the whole update lost). So: each player's pose goes every time, but
+## the slow-changing part (money, inventory, score...) only when it changed, plus once a second for late
+## joiners; enemies are packed into 15 bytes each.
+const POSE_KEYS := ["id", "p", "yaw", "pitch", "cr", "hp", "ar", "cur", "dn", "dd", "dt", "rp"]
+const E_BYTES := 15
+var _slow_sent := {}           # player id -> hash of the slow fields last sent
+var force_full := 0            # snapshots to send in full (set when someone joins)
+var _pfull := {}               # client side: id -> merged full player state
+
+
 func _snapshot() -> Dictionary:
 	var pl := []
+	var full_round := _snap_n % 20 == 0 or force_full > 0
+	force_full = maxi(0, force_full - 1)
 	for p in P.values():
-		pl.append({"id": p.id, "n": p.name, "p": p.pos, "yaw": p.yaw, "pitch": p.pitch, "cr": p.cr, "hp": ceili(p.hp), "ar": ceili(p.armor),
-			"m": p.money, "w": p.weapons.duplicate(), "cur": p.cur, "fr": p.frags, "mi": p.mines, "tu": p.turrets, "sr": p.self_revive,
-			"as": p.strikes, "dr": p.drones, "cb": p.carpets, "dn": p.downed, "dd": p.dead, "dt": p.down_t, "rp": p.rev_p,
-			"k": p.kills, "h": p.heads, "e": p.earned, "rd": p.ready, "co": p.combo, "tp": p.tp, "at": p.att.duplicate(true), "nv": p.nvg})
-	var en := []
+		var d := {"id": p.id, "p": p.pos, "yaw": snappedf(p.yaw, 0.001), "pitch": snappedf(p.pitch, 0.001), "cr": p.cr, "hp": ceili(p.hp),
+			"ar": ceili(p.armor), "cur": p.cur, "dn": p.downed, "dd": p.dead, "dt": snappedf(p.down_t, 0.1), "rp": snappedf(p.rev_p, 0.01)}
+		var slow := {"n": p.name, "m": p.money, "w": p.weapons.duplicate(), "fr": p.frags, "mi": p.mines, "tu": p.turrets, "sr": p.self_revive,
+			"as": p.strikes, "dr": p.drones, "cb": p.carpets, "k": p.kills, "h": p.heads, "e": p.earned, "rd": p.ready, "co": p.combo,
+			"tp": p.tp, "at": p.att.duplicate(true), "nv": p.nvg}
+		var hsh := slow.hash()
+		if full_round or _slow_sent.get(p.id, -1) != hsh:
+			d.merge(slow)
+			_slow_sent[p.id] = hsh
+		pl.append(d)
+	var eb := PackedByteArray()
+	eb.resize(enemies.size() * E_BYTES)
+	var types: Array = Defs.ENEMIES.keys()
+	var o := 0
 	for e in enemies.values():
-		en.append([e.id, e.type, e.global_position, e.rotation.y, roundi(100.0 * e.hp / e.max_hp), e.st, e.moving])
+		var gp: Vector3 = e.global_position
+		eb.encode_u32(o, e.id)
+		eb.encode_u8(o + 4, types.find(e.type))
+		eb.encode_s16(o + 5, clampi(roundi(gp.x * 50.0), -32768, 32767))      # 2 cm steps, +-655 m
+		eb.encode_s16(o + 7, clampi(roundi(gp.y * 50.0), -32768, 32767))
+		eb.encode_s16(o + 9, clampi(roundi(gp.z * 50.0), -32768, 32767))
+		eb.encode_u16(o + 11, roundi(fposmod(e.rotation.y, TAU) / TAU * 65535.0))
+		eb.encode_u8(o + 13, clampi(roundi(100.0 * e.hp / e.max_hp), 0, 100))
+		eb.encode_u8(o + 14, (int(e.st) & 0x7F) | (0x80 if e.moving else 0))
+		o += E_BYTES
 	var pr := []
 	for id in projectiles:
 		pr.append([id, projectiles[id].k, projectiles[id].pos])
@@ -32,7 +63,7 @@ func _snapshot() -> Dictionary:
 	if _snap_n % 20 == 0:          # full glass / light state once a second, for late joiners (changes go out as events)
 		extra = {"gb": glass_broken.keys(), "lo": lights_out.keys()}
 	return extra.merged({"wave": wave, "cleared": cleared, "state": state, "timer": ceili(timer), "left": enemies.size() + spawn_queue.size(),
-		"players": pl, "enemies": en, "proj": pr, "mines": mi, "turrets": tu, "drones": dr, "helis": he, "time": time,
+		"players": pl, "eb": eb, "proj": pr, "mines": mi, "turrets": tu, "drones": dr, "helis": he, "time": time,
 		"sp": special, "mods": modifiers, "pw": power, "df": diff_id})
 
 
@@ -40,6 +71,22 @@ func _apply_snapshot(s: Dictionary) -> void:
 	snap = s
 	var now := Time.get_ticks_msec() / 1000.0
 	# players
+	# players: merge the partial updates into a full state per player
+	var merged := []
+	for part in s.players:
+		var full: Dictionary = _pfull.get(int(part.id), {})
+		full.merge(part, true)
+		_pfull[int(part.id)] = full
+		if full.has("n"):                 # complete once its slow fields arrived (within a second of joining)
+			merged.append(full)
+	for id in _pfull.keys():
+		var still := false
+		for part in s.players:
+			if int(part.id) == id:
+				still = true
+		if not still:
+			_pfull.erase(id)
+	s.players = merged
 	var seen := {}
 	for ps in s.players:
 		var id: int = ps.id
@@ -63,7 +110,7 @@ func _apply_snapshot(s: Dictionary) -> void:
 	# enemies (clients build interpolated puppets; the server's enemies are the real thing)
 	if not is_server:
 		var eseen := {}
-		for a in s.enemies:
+		for a in _unpack_enemies(s.get("eb", PackedByteArray())):
 			var id: int = a[0]
 			eseen[id] = true
 			var e: Enemy = enemies.get(id)
@@ -87,6 +134,17 @@ func _apply_snapshot(s: Dictionary) -> void:
 	_sync_objects(s)
 	if hud:
 		hud.on_snapshot(s, me)
+
+
+func _unpack_enemies(eb: PackedByteArray) -> Array:
+	var out := []
+	var types: Array = Defs.ENEMIES.keys()
+	for o in range(0, eb.size() - E_BYTES + 1, E_BYTES):
+		var st := eb.decode_u8(o + 14)
+		out.append([eb.decode_u32(o), types[clampi(eb.decode_u8(o + 4), 0, types.size() - 1)],
+			Vector3(eb.decode_s16(o + 5), eb.decode_s16(o + 7), eb.decode_s16(o + 9)) / 50.0,
+			eb.decode_u16(o + 11) / 65535.0 * TAU, eb.decode_u8(o + 13), st & 0x7F, (st & 0x80) != 0])
+	return out
 
 
 func _obj(key: String, make: Callable) -> Node3D:

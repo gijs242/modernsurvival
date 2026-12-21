@@ -70,7 +70,7 @@ func _damage_enemy(e: Enemy, dmg: float, p, o := {}) -> void:
 
 
 func damage_player(p: Dictionary, dmg: float, from: Vector3) -> void:
-	if p.dead or p.downed or state == "over":
+	if p.dead or p.downed or state == "over" or Net.args.has("godmode"):      # --godmode: dev / network soak tests
 		return
 	p.last_dmg = time
 	p.flawless = false
