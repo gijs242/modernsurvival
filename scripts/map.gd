@@ -49,6 +49,9 @@ var emergency: Array = []      # red emergency lights during a power cut
 var indoor_polys: Array = []   # PackedVector2Array (x, z) footprints that count as indoors (mall)
 var grass_polys: Array = []
 var _dark_fix: StandardMaterial3D
+var flicker: Array = []        # light ids of failing tubes that stutter (shop interiors)
+var room_sounds: Array = []    # AudioStreamPlayer3D loops that need mains power (fridges, music, tubes)
+var no_shadow := {}            # merged materials that never see the sun (shop interiors under their ceilings)
 
 
 func _box(kind: String, cx: float, cz: float, w: float, d: float, h: float, y0 := 0.0, extra := {}) -> Dictionary:
@@ -283,6 +286,13 @@ void sky() {
 	if quality < 0:
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 		env.fog_aerial_perspective = 0.0
+	if quality < -1:
+		# Potato: one short shadow cascade, plain sky light, no screen-space anything
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		sun.directional_shadow_max_distance = 35.0
+		sun.shadow_blur = 0.0
+		sky.radiance_size = Sky.RADIANCE_SIZE_32
+		env.adjustment_enabled = false
 	sun.light_volumetric_fog_energy = 1.0
 	add_child(sun)
 	sun.look_at_from_position(SUN_DIR * 100.0, Vector3.ZERO, Vector3.UP)
@@ -310,7 +320,7 @@ func _flush_merge() -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = st.commit()
 		mi.material_override = mat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if no_shadow.has(mat) else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		static_root.add_child(mi)
 	_merge.clear()
 
@@ -758,8 +768,9 @@ func apply_quality(q: int) -> void:
 	env.sdfgi_enabled = q >= 2
 	env.glow_enabled = q >= 1
 	env.volumetric_fog_enabled = q >= 3
-	sun.directional_shadow_max_distance = [55.0, 60.0, 70.0, 90.0, 130.0][clampi(q + 1, 0, 4)]
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q >= 0 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = [35.0, 55.0, 60.0, 70.0, 90.0, 130.0][clampi(q + 2, 0, 5)]
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q >= 0 else (DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if q == -1 else DirectionalLight3D.SHADOW_ORTHOGONAL)
+	env.adjustment_enabled = q >= -1
 	if q < 0:
 		for l in find_children("*", "OmniLight3D", true, false):
 			(l as Light3D).shadow_enabled = false
@@ -931,6 +942,8 @@ func set_power(on: bool) -> void:
 			emergency.append(l)
 	for l in emergency:
 		(l as OmniLight3D).light_energy = 0.0 if on else 1.2
+	for snd in room_sounds:
+		(snd as AudioStreamPlayer3D).stream_paused = not on
 
 
 func set_street_level(k: float) -> void:
@@ -956,6 +969,17 @@ func restore() -> void:
 
 
 func _process(_dt: float) -> void:
+	if power_on and not flicker.is_empty():
+		# failing tubes: mostly on, with short irregular drop-outs (cheap, deterministic per light)
+		var t := Time.get_ticks_msec() / 1000.0
+		for id in flicker:
+			var L: Dictionary = lights[id]
+			if L.out:
+				continue
+			var n := sin(t * 23.0 + id * 1.7) * sin(t * 7.3 + id) * sin(t * 2.1 + id * 0.3)
+			var on := n > -0.32
+			(L.l as Light3D).light_energy = L.e * (1.0 if on else 0.08) * (0.92 + 0.08 * sin(t * 120.0))
+			(L.fix as MeshInstance3D).material_override = L.mat if on else _dark_fix
 	if not power_on and not emergency.is_empty():
 		var k := 0.6 + 0.6 * absf(sin(Time.get_ticks_msec() / 1000.0 * 2.2))
 		for l in emergency:

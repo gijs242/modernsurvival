@@ -72,6 +72,8 @@ func _ready() -> void:
 	flank_side = 1.0 if randf() < 0.5 else -1.0
 	nade_cd = randf_range(4.0, 9.0)
 	model = Dog.new() if def.get("dog", false) else Soldier.new()
+	if model is Soldier:
+		(model as Soldier).look_seed = id * 7919 + 13
 	model.setup(type, def.gun)
 	model.scale = Vector3.ONE * s
 	add_child(model)

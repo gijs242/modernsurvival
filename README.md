@@ -15,6 +15,15 @@ Weapons, Gunsmith (attachments), Equipment and Air Support. New gear unlocks eve
   are scenery — accurate in layout and height, but cheap to render and not playable.
 - **Industrial Yard** — the original walled yard.
 
+**Every shop plays differently** (De Liekeblom): a maze of tall bookcases in the bookshop (close quarters), a dark
+spot-lit jeweller with only waist-high glass counters, a boutique full of clothing rails that hide you but don't stop
+bullets (and mannequins that look a lot like someone standing there), a phone shop round a glowing screen wall, a
+photo studio with a red-lit darkroom, a hardware store with pallet racking and stacked pallets, a looted shop
+with a sandbag barricade inside its only door — a last stand — and the long aisles and humming chillers of the
+supermarket. Each has its own floor, walls, lighting and sound (a ticking clock, shop music, buzzing or failing
+tubes, fridges); the powered ones go quiet in a power cut. Smoke rises over the town, pigeons circle the hall and
+scatter when the shooting starts, oil drums burn in the street.
+
 - **Singleplayer**, **co-op (up to 4)** as a listen server, or a **dedicated headless server** on your own hardware.
 - Realistic rendering: physically based materials (CC0 scans from ambientCG), HDRI sky lighting (Poly Haven),
   SDFGI global illumination, SSAO/SSIL, volumetric fog, soft cascaded shadows, AgX tonemapping and a colour grade.
@@ -49,10 +58,20 @@ Weapons, Gunsmith (attachments), Equipment and Air Support. New gear unlocks eve
 3. **Open it**: start Godot → *Project Manager* → **Import** → pick `modernsurvival/project.godot` → **Import & Edit**.
    The first open imports all textures and models; this takes 1–3 minutes. Later opens are instant.
 4. Press **F5** (or the ▶ button top-right) to play.
-5. In the menu choose **Singleplayer**, or **Host Co-op** / **Join** for multiplayer. Pick a graphics preset that suits
-   your PC (*Ultra* adds TAA + screen-space reflections, *Low* uses FSR upscaling for weaker GPUs, *Performance*
-   is for laptops / integrated graphics: 60% render scale with FSR 1, short shadows, no light shadows). If the game
-   runs below ~25 FPS for a few seconds it lowers the preset by itself and tells you in the feed.
+5. In the menu choose **Singleplayer**, or **Host Co-op** / **Join** for multiplayer. On first launch the game picks a
+   graphics preset from your GPU; change it under *Graphics*:
+
+   | Preset | For | What it does |
+   |---|---|---|
+   | **Potato** | very old / office PCs, old Intel graphics | 50% render scale (FSR 1), one short shadow cascade, simple surface shader, no grass, simplified soldiers, only nearby soldiers cast shadows |
+   | **Performance** | laptops, integrated GPUs | 60% render scale (FSR 1), two shadow cascades, simple surface shader, simplified soldiers |
+   | **Low** | older discrete GPUs | 67% scale with FSR 2, no SSAO / glow, simplified soldiers |
+   | **Medium** | GTX 1060 / RX 580 class | SSAO, glow, 77% scale with FSR 2 |
+   | **High** | recent GPUs | full resolution, SDFGI global illumination, SSIL |
+   | **Ultra** | fast GPUs | + TAA, screen-space reflections, volumetric fog |
+
+   If the game runs below ~28 FPS for a few seconds it lowers the preset by itself (two steps if it's very slow)
+   and tells you in the feed. GPUs without Vulkan fall back to OpenGL automatically.
 
 **Controls**
 
@@ -250,7 +269,9 @@ scripts/
   hud.gd               HUD, hitmarkers, minimap, shop panel, scoreboard
   effects.gd           particles, tracers, decals, explosions, casings
   sfx.gd               procedural sound synthesis + overrides (autoload "Sfx")
-  soldier.gd           soldier models + procedural animation (walk/run/strafe, aim, reload, throw, flinch, ragdoll)
+  soldier.gd           soldier models (per-soldier faces / kit) + procedural animation, ragdolls
+  shop_interiors.gd    the themed interior of every shop unit (layout, materials, lights, sounds)
+  ambient_life.gd      smoke columns, dust, pigeons, burning barrels
   weapon_model.gd      weapon models (procedural or custom .glb)
   props.gd             grenades, rockets, claymores, sentries, aircraft
   defs.gd              all tunable game data (autoload "Defs")
@@ -270,10 +291,27 @@ godot --headless --path . --fixed-fps 60 -- --autotest 120
 ```
 Plays two minutes of scripted waves (buying, shooting, every support item) and reports progress.
 
+```bash
+godot --headless --path . -- --server --port 7777 --netlog --godmode &          # dedicated server, logs snapshot sizes
+godot --headless --path . -- --join 127.0.0.1 --autotest 120 --name Alpha       # scripted clients (start several)
+```
+Network soak test: clients join, play and report waves / kills; the server prints how big each snapshot is
+(it must stay under ~1.4 KB compressed so it fits in one packet). `--host` starts a listen server from the command line.
+
+Visual checks (need a window or `xvfb-run`; each saves PNGs to DIR and quits):
+`--guns DIR` every weapon at the hip and aimed (and the optics), `--lineup DIR` every soldier type,
+`--rooms DIR` every shop interior, `--shots DIR` the screenshot tour. `--perfstats` prints draw calls and
+triangles with each kind of content hidden in turn (add `--quality N` to test a preset, -2 Potato .. 3 Ultra).
+
+Sound generators: `python3 tools/make_hit_sounds.py` (hitmarker / headshot / kill sounds) and
+`python3 tools/make_room_sounds.py` (looping room ambiences; needs ffmpeg).
+
 ## 7. Troubleshooting
 
-- **Black or very slow screen**: choose *Low* or *Medium* graphics in the menu. *High/Ultra* use SDFGI and volumetric
-  fog, which need a reasonably modern GPU (GTX 1060 / RX 580 or better recommended for High).
+- **Black or very slow screen**: choose *Performance* or *Potato* graphics in the menu. *High/Ultra* use SDFGI and
+  volumetric fog, which need a reasonably modern GPU (RTX 3060 / RX 6600 class recommended for High).
+- **Won't start on an old PC**: run it with `--rendering-driver opengl3` (the OpenGL renderer works on GPUs without
+  Vulkan; it is also picked automatically when Vulkan is missing).
 - **Friends can't join**: check the port is forwarded as **UDP** (not TCP), that the host firewall allows Godot,
   and that everyone uses the same game version.
 - **"Parse error" on open**: you are on an older Godot. Use 4.7 or newer.

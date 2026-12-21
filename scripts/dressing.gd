@@ -17,7 +17,7 @@ var decal_tex := {}
 
 ## Grass / weeds are scanned plants (heavy, alpha-tested): fewer of them on the lower graphics presets.
 func _density() -> float:
-	return [0.15, 0.3, 0.55, 0.8, 1.0][clampi(m.quality + 1, 0, 4)]
+	return [0.0, 0.15, 0.3, 0.55, 0.8, 1.0][clampi(m.quality + 2, 0, 5)]
 
 
 func run(map: GameMap, data: Dictionary, static_body: StaticBody3D) -> void:
@@ -40,7 +40,7 @@ func run(map: GameMap, data: Dictionary, static_body: StaticBody3D) -> void:
 	var t0 := Time.get_ticks_msec()
 	var log := Net.args.has("buildlog")
 	for step in [["kerbs", _kerbs], ["trees", _street_trees], ["green", _green_areas], ["weeds", _wall_weeds],
-			["furniture", _street_furniture], ["clutter", _service_clutter], ["mall", _mall_props], ["flush", _flush], ["decals", _decals]]:
+			["furniture", _street_furniture], ["clutter", _service_clutter], ["mall", _mall_props], ["shops", func(): ShopInteriors.new().run(self)], ["fires", _fire_barrels], ["flush", _flush], ["decals", _decals]]:
 		step[1].call()
 		if log:
 			print("[dress] %s done at %d ms" % [step[0], Time.get_ticks_msec() - t0])
@@ -129,6 +129,10 @@ func _flush() -> void:
 		for part in parts:
 			var mesh: Mesh = part[0]
 			var lxf: Transform3D = part[1]
+			# Potato: purely decorative small clutter (nothing you can hide behind) is left out: each kind is a draw call
+			if m.quality <= -2 and colliders.get(name, "") == "" and not name.begins_with("tree:") \
+					and mesh.get_aabb().size.y * (xfs[0] as Transform3D).basis.get_scale().y < 1.2:
+				continue
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.mesh = mesh
@@ -483,6 +487,24 @@ func _mall_props() -> void:
 			var side := Vector3(-f.z, 0, f.x)
 			place("portable_generator", st.pos - f * 0.2 + side * 6.0, rng.randf() * TAU, 1.0, "box")
 			place("wooden_crate_02", st.pos + side * -6.0 + f * 0.5, rng.randf() * TAU, 1.0, "box")
+
+
+## A few oil drums burning in the street outside the entrances (AmbientLife adds the fire on clients).
+func _fire_barrels() -> void:
+	var hc := Vector2(d.mall.hall_center[0], d.mall.hall_center[1]) if d.mall.has("hall_center") else Vector2.ZERO
+	var spots: Array = []
+	for e in d.mall.entrances:
+		var ent := Vector2(e[0], e[1])
+		var out := (ent - hc).normalized()
+		var perp := Vector2(-out.y, out.x)
+		for k in 12:
+			var p := ent + out * rng.randf_range(6.0, 10.0) + perp * rng.randf_range(3.5, 7.0) * (1.0 if k % 2 == 0 else -1.0)
+			if _free_spot(p, 1.0, 0.0) and not _near_door(p):
+				var pos := Vector3(p.x, 0.0, p.y)
+				place("barrel_03", pos, rng.randf() * TAU, 1.0, "cyl")
+				spots.append(pos)
+				break
+	m.set_meta("fires", spots)
 
 
 # ------------------------------------------------------------------ decals

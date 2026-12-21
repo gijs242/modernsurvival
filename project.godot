@@ -36,6 +36,8 @@ common/physics_ticks_per_second=60
 
 [rendering]
 
+rendering_device/fallback_to_opengl3=true
+
 renderer/rendering_method="forward_plus"
 anti_aliasing/quality/msaa_3d=2
 anti_aliasing/quality/screen_space_aa=0
@@ -48,3 +50,10 @@ environment/defaults/default_clear_color=Color(0.55, 0.6, 0.65, 1)
 global_illumination/sdfgi/probe_ray_count=2
 environment/volumetric_fog/volume_size=96
 environment/volumetric_fog/volume_depth=96
+
+[shader_globals]
+
+world_low={
+"type": "bool",
+"value": false
+}

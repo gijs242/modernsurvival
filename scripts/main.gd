@@ -50,14 +50,19 @@ func _ready() -> void:
 	_build_pause()
 	_build_over()
 	Net.connected.connect(_on_connected)
-	Net.failed.connect(func(msg): _set_status(msg, true); _show_menu())
+	Net.failed.connect(func(msg): print("[net] ", msg); _set_status(msg, true); _show_menu())
 	Net.disconnected.connect(func(): _end_session(); _set_status("Disconnected from server", true))
 	if Net.args.has("autotest"):
 		autotest_t = float(Net.args.get("autotest", 30)) if str(Net.args.autotest) != "true" else 30.0
 	if Net.args.has("join"):
 		name_edit.text = Net.player_name
 		_join(str(Net.args.join), Net.port)
-	elif Net.args.has("autotest") or Net.args.has("shots") or Net.args.has("selftest") or Net.args.has("perfprobe"):
+	elif Net.args.has("host"):
+		name_edit.text = Net.player_name
+		if Net.args.has("port"):
+			port_edit.text = str(Net.port)
+		_host()
+	elif Net.args.has("autotest") or Net.args.has("shots") or Net.args.has("selftest") or Net.args.has("perfprobe") or Net.args.has("guns") or Net.args.has("lineup") or Net.args.has("rooms") or Net.args.has("perfstats"):
 		_start_sp()
 
 
@@ -84,19 +89,25 @@ func _register_inputs() -> void:
 		InputMap.action_add_event(pair[0], m)
 
 
+const QUALITY_NAMES := ["Potato (very old / office PCs)", "Performance (laptops / integrated GPUs)", "Low", "Medium", "High", "Ultra"]
+
 func _apply_window_settings() -> void:
-	var q := int(Net.args.get("quality", Settings.get_val("quality", 2)))       # -1 Performance, 0 Low, 1 Medium, 2 High, 3 Ultra
+	if not Settings.has("quality") and not Net.args.has("quality"):
+		Settings.set_val("quality", Settings.detect_quality())
+		print("[gfx] %s -> preset %s" % [RenderingServer.get_video_adapter_name(), QUALITY_NAMES[int(Settings.get_val("quality", 1)) + 2]])
+	var q := int(Net.args.get("quality", Settings.get_val("quality", 1)))       # -2 Potato, -1 Performance, 0 Low, 1 Medium, 2 High, 3 Ultra
 	var vp := get_viewport()
+	RenderingServer.global_shader_parameter_set("world_low", q < 0)
 	if q < 0:
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR       # FSR 1: far cheaper than FSR 2
-		vp.scaling_3d_scale = 0.6
+		vp.scaling_3d_scale = 0.5 if q < -1 else 0.6
 	else:
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if q <= 1 else Viewport.SCALING_3D_MODE_BILINEAR
 		vp.scaling_3d_scale = 0.67 if q == 0 else 0.77 if q == 1 else 1.0
 	vp.msaa_3d = Viewport.MSAA_DISABLED if q <= 1 else Viewport.MSAA_2X
 	vp.use_taa = q == 3
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q <= 1 else Viewport.SCREEN_SPACE_AA_DISABLED
-	vp.mesh_lod_threshold = 4.0 if q < 0 else 1.0
+	vp.mesh_lod_threshold = 8.0 if q < -1 else (4.0 if q < 0 else (2.0 if q == 0 else 1.0))
 	RenderingServer.directional_shadow_atlas_set_size(8192 if q >= 2 else (4096 if q >= 0 else 2048), true)
 
 
@@ -246,10 +257,10 @@ func _build_menu() -> void:
 	best_lbl = _lbl(v, "", 15, Color(0.95, 0.8, 0.45))
 	_refresh_best()
 	quality_opt = OptionButton.new()
-	for q in ["Performance (weak PCs / laptops)", "Low", "Medium", "High", "Ultra"]:
+	for q in QUALITY_NAMES:
 		quality_opt.add_item(q)
-	quality_opt.selected = int(Settings.get_val("quality", 2)) + 1
-	quality_opt.item_selected.connect(func(i): Settings.set_val("quality", i - 1); _apply_window_settings())
+	quality_opt.selected = int(Settings.get_val("quality", 1)) + 2
+	quality_opt.item_selected.connect(func(i): Settings.set_val("quality", i - 2); _apply_window_settings())
 	_row(v, "Graphics", quality_opt)
 	_row(v, "Mouse sensitivity", _slider("sens", 0.2, 3.0, 0.05, 1.0))
 	_row(v, "Field of view", _slider("fov", 60, 100, 1, 78))
@@ -437,7 +448,7 @@ func _start_game() -> void:
 	game.hud = hud
 	ui.add_child(hud)
 	ui.move_child(hud, 0)
-	game.setup(int(Net.args.get("quality", Settings.get_val("quality", 2))), Net.map_id)
+	game.setup(int(Net.args.get("quality", Settings.get_val("quality", 1))), Net.map_id)
 	game.game_over.connect(_on_game_over)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -696,7 +707,7 @@ var _fg_cool := 8.0
 func _fps_guard(dt: float) -> void:
 	if game == null or hud == null or Net.is_dedicated() or get_tree().paused:
 		return
-	if Net.args.has("perfprobe") or Net.args.has("shots") or Net.args.has("autotest") or Net.args.has("selftest"):
+	if Net.args.has("perfprobe") or Net.args.has("shots") or Net.args.has("guns") or Net.args.has("lineup") or Net.args.has("rooms") or Net.args.has("perfstats") or Net.args.has("autotest") or Net.args.has("selftest"):
 		return
 	_fg_cool -= dt
 	if _fg_cool > 0.0:                 # let the level settle (shader compiles, first spawns)
@@ -710,16 +721,17 @@ func _fps_guard(dt: float) -> void:
 	var fps := _fg_frames / _fg_t
 	_fg_t = 0.0
 	_fg_frames = 0
-	var q := int(Settings.get_val("quality", 2))
-	if fps < 25.0 and q > -1:
-		q -= 1
+	var q := int(Settings.get_val("quality", 1))
+	if fps < 28.0 and q > -2:
+		q -= 2 if fps < 15.0 and q > -1 else 1        # very slow: skip a step
 		Settings.set_val("quality", q)
 		_apply_window_settings()
 		game.map.apply_quality(q)
+		Soldier.apply_quality(q)
 		game.quality = q
 		if quality_opt:
-			quality_opt.selected = q + 1
-		hud.feed("Low frame rate (%d FPS): graphics lowered to %s" % [roundi(fps), ["Performance", "Low", "Medium", "High", "Ultra"][q + 1]])
+			quality_opt.selected = q + 2
+		hud.feed("Low frame rate (%d FPS): graphics lowered to %s" % [roundi(fps), QUALITY_NAMES[q + 2].get_slice(" (", 0)])
 		_fg_cool = 6.0
 
 
@@ -734,6 +746,14 @@ func _process(dt: float) -> void:
 	_update_browser(dt)
 	if Net.args.has("selftest"):
 		_selftest(dt)
+	elif Net.args.has("guns"):
+		_guns(dt)
+	elif Net.args.has("lineup"):
+		_lineup(dt)
+	elif Net.args.has("rooms"):
+		_rooms(dt)
+	elif Net.args.has("perfstats"):
+		_perfstats(dt)
 	elif Net.args.has("shots"):
 		_shots(dt)
 	elif autotest_t > 0.0:
@@ -896,9 +916,9 @@ var _at_fired := 0
 
 func _autotest(dt: float) -> void:
 	# Runs a scripted singleplayer session: buys, fires at enemies, throws grenades, calls support.
+	if game == null or game.player_nodes.get(game.local_id) == null:
+		return                            # the clock starts once we're in the level (clients load after joining)
 	_at_elapsed += dt
-	if game == null:
-		return
 	var lp: Player = game.player_nodes.get(game.local_id)
 	if lp == null:
 		return
@@ -1093,7 +1113,15 @@ func _selftest(dt: float) -> void:
 					var gun: Node3D = lp.vm.get_meta("gun")
 					var cam := lp.vm_cam
 					var centre := cam.get_viewport().get_visible_rect().size * 0.5
-					var pt := cam.unproject_position(gun.global_transform * Vector3(0, 0 if gun.has_meta("custom") else 0.11, -1.5))
+					var wid: String = _st_weapons[_st_wi - 1]
+					var cal := WeaponModel.sight_calib(wid, gun, 0.0) if WeaponModel.IRONS.has(wid) else {}
+					var aim_pt: Vector3 = Vector3(0, 0 if gun.has_meta("custom") else 0.11, -1.5)
+					for k in WeaponModel._calib:            # the calibration the viewmodel actually used (keyed by eye relief)
+						if String(k).begins_with(wid + ":"):
+							cal = WeaponModel._calib[k]
+					if not cal.is_empty():
+						aim_pt = cal.front                   # iron sights: the tip of the front sight must sit on the centre
+					var pt := cam.unproject_position(gun.global_transform * aim_pt)
 					var err := pt.distance_to(centre)
 					_st_check("sight line centred: %s" % _st_weapons[_st_wi - 1], err < 2.0 or lp.scope_view(), "error=%.2f px%s" % [err, " (scoped)" if lp.scope_view() else ""])
 				if _st_wi >= _st_weapons.size():
@@ -1183,3 +1211,248 @@ func _selftest(dt: float) -> void:
 					_st_check("enemies can path up to the roof nest", path.size() > 0 and end.distance_to(game.map.get_meta("roof_nest")) < 2.0 and end.y > 3.0, "end=%s" % end)
 				print("[selftest] DONE failures=%d" % _st_fail)
 				get_tree().quit(_st_fail)
+
+
+# ======================================================================= gun photo check (dev tool)
+## --guns DIR: photographs every weapon at the hip and fully aimed (and the optics on an AK), with a
+## soldier 12 m ahead as an aiming reference. Run with --fixed-fps 30 so the viewmodel settles.
+var _gn_list: Array = []
+var _gn_i := 0
+var _gn_f := 0
+var _gn_target: Enemy
+
+func _guns(_dt: float) -> void:
+	if game == null:
+		return
+	var lp: Player = game.player_nodes.get(game.local_id)
+	var p: Dictionary = game.P.get(game.local_id, {})
+	if lp == null or p.is_empty():
+		return
+	p.hp = 100.0
+	game.timer = 99.0
+	if _gn_list.is_empty():
+		var only: Array = str(Net.args.get("guns_only", "")).split(",", false)
+		for w in Defs.WEAPONS:
+			if only.is_empty() or w in only:
+				if not Net.args.has("guns_adsonly"):
+					_gn_list.append([w, {}, false])
+				_gn_list.append([w, {}, true])
+		if only.is_empty():
+			for o in ["reddot", "holo", "acog"]:
+				_gn_list.append(["ak47", {"optic": o}, true])
+			_gn_list.append(["m9", {"optic": "reddot"}, true])
+	if _gn_i >= _gn_list.size():
+		get_tree().quit(0)
+		return
+	var sp: Vector3 = game.map.player_spawns[0]
+	var yaw := -float(game.map.get_meta("theta", 0.0)) + PI / 2
+	lp.global_position = sp
+	lp.velocity = Vector3.ZERO
+	lp.yaw = yaw
+	lp.pitch = float(Net.args.get("guns_pitch", 0.0))
+	if _gn_target == null and not Net.args.has("guns_notarget"):
+		game._spawn_enemy("rifleman")
+		_gn_target = game.enemies.values()[game.enemies.size() - 1]
+		_gn_target.set_physics_process(false)
+	if _gn_target:
+		_gn_target.global_position = sp + Vector3(-sin(yaw), 0, -cos(yaw)) * 12.0
+		_gn_target.rotation.y = yaw
+	var item: Array = _gn_list[_gn_i]
+	if _gn_f == 0:
+		var w: String = item[0]
+		p.weapons = ["pistol", w] if w != "pistol" else ["pistol"]
+		p.att = {w: item[1]}
+		lp.state["w"] = p.weapons
+		lp.state["at"] = p.att
+		lp._sync_weapons(p.weapons)
+		lp._equip(w, true)
+		lp.force_ads = 1.0 if item[2] else 0.0
+	_gn_f += 1
+	if _gn_f == 20:
+		var nm := "%02d_%s%s_%s" % [_gn_i, item[0], ("_" + str(item[1].values()[0])) if not item[1].is_empty() else "", "ads" if item[2] else "hip"]
+		_capture_to(str(Net.args.guns), nm)
+		_gn_i += 1
+		_gn_f = 0
+
+
+func _capture_to(dir: String, name: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, name])
+	print("[guns] saved ", name)
+
+
+## --lineup DIR: every enemy type and two teammates in a row, photographed from the front and close up.
+var _lu_f := 0
+func _lineup(_dt: float) -> void:
+	if game == null:
+		return
+	var lp: Player = game.player_nodes.get(game.local_id)
+	var p: Dictionary = game.P.get(game.local_id, {})
+	if lp == null or p.is_empty():
+		return
+	p.hp = 100.0
+	game.timer = 99.0
+	_lu_f += 1
+	var sp: Vector3 = game.map.player_spawns[0]
+	var yaw := -float(game.map.get_meta("theta", 0.0)) + PI / 2
+	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
+	var right := Vector3(-fwd.z, 0, fwd.x)
+	var cam_pos := sp if _lu_f <= 40 else sp + fwd * 4.3 - right * 1.6
+	lp.global_position = cam_pos
+	p.pos = cam_pos
+	lp.yaw = yaw if _lu_f <= 40 else yaw + 0.35
+	lp.pitch = -0.05 if _lu_f <= 40 else -0.12
+	lp.force_ads = 0.0
+	if _lu_f == 5:
+		var types := ["grunt", "grunt", "grunt", "rifleman", "rifleman", "shotgunner", "rusher", "sniper", "grenadier", "heavy", "shield"]
+		for j in types.size():
+			game._spawn_enemy(types[j])
+			var e: Enemy = game.enemies.values()[game.enemies.size() - 1]
+			e.set_physics_process(false)
+			e.global_position = sp + fwd * 6.0 + right * (j - (types.size() - 1) * 0.5) * 0.95
+			e.rotation.y = yaw + PI
+			e.model._act = 0
+		for j in 2:
+			var m := Soldier.new()
+			m.look_seed = j + 2
+			m.setup("friendly", ["ar", "lmg"][j])
+			game.add_child(m)
+			m.global_position = sp + fwd * 3.2 + right * (j * 1.0 - 0.5)
+			m.rotation.y = yaw + PI
+	if _lu_f == 40:
+		_capture_to(str(Net.args.lineup), "lineup")
+	if _lu_f == 60:
+		_capture_to(str(Net.args.lineup), "lineup_close")
+		get_tree().quit(0)
+
+
+## --rooms DIR: stands in every shop doorway (and a few steps in) and photographs the room.
+var _rm_i := 0
+var _rm_f := 0
+func _rooms(_dt: float) -> void:
+	if game == null:
+		return
+	var lp: Player = game.player_nodes.get(game.local_id)
+	var p: Dictionary = game.P.get(game.local_id, {})
+	if lp == null or p.is_empty():
+		return
+	p.hp = 100.0
+	game.timer = 99.0
+	var rooms: Array = game.map.get_meta("rooms", [])
+	if _rm_i >= rooms.size() * 2:
+		get_tree().quit(0)
+		return
+	var r: Array = rooms[_rm_i / 2]
+	var inward: Vector3 = r[2]
+	var deep := _rm_i % 2 == 1
+	var pos: Vector3 = r[1] + inward * (5.0 if deep else -0.8) + Vector3(-inward.z, 0, inward.x) * (1.5 if deep else 0.0)
+	lp.global_position = pos
+	p.pos = pos
+	var look := inward.rotated(Vector3.UP, 0.6 if deep else 0.0)
+	lp.yaw = atan2(-look.x, -look.z)
+	lp.pitch = -0.08
+	_rm_f += 1
+	if _rm_f == 25:
+		_capture_to(str(Net.args.rooms), "%02d_%s%s" % [_rm_i, r[0], "_in" if deep else ""])
+		_rm_i += 1
+		_rm_f = 0
+
+
+## --perfstats: from two typical viewpoints, with a squad of enemies in view, print draw calls, objects and
+## triangles with each kind of content hidden in turn (what each one costs).
+var _ps_f := 0
+var _ps_i := 0
+var _ps_view := 0
+var _ps_hidden: Array = []
+const PS_STEPS := ["all", "-backdrop", "-multimesh", "-gltf props", "-merged static", "-enemies", "-enemy guns", "-sun shadow", "-viewmodel"]
+
+func _perfstats(_dt: float) -> void:
+	if game == null:
+		return
+	var lp: Player = game.player_nodes.get(game.local_id)
+	var p: Dictionary = game.P.get(game.local_id, {})
+	if lp == null or p.is_empty():
+		return
+	p.hp = 100.0
+	game.timer = 99.0
+	_ps_f += 1
+	var sp: Vector3 = game.map.player_spawns[0]
+	var th := float(game.map.get_meta("theta", 0.0))
+	var views := [[sp, -th + 0.4], [sp, -th + PI + 0.4]]
+	if game.map.get_meta("entrances", []).size() > 0:
+		var e0: Array = game.map.get_meta("entrances")[0]
+		var ent := Vector3(e0[0], 0, e0[1])
+		var out := (ent - sp).normalized()
+		views.append([ent + out * 12.0, atan2(out.x, out.z)])
+	var v: Array = views[_ps_view]
+	lp.global_position = v[0]
+	p.pos = v[0]
+	lp.yaw = v[1]
+	lp.pitch = 0.0
+	if _ps_f == 29:
+		var mis := game.map.static_root.find_children("*", "MeshInstance3D", true, false)
+		var by := {}
+		for mi in mis:
+			var pn := String(mi.get_parent().name)
+			by[pn] = int(by.get(pn, 0)) + 1
+		print("[perfstats] glass panes %d, lights %d, mesh instances %d, multimesh %d" % [game.map.glass.size(), game.map.lights.size(), mis.size(),
+			game.map.find_children("*", "MultiMeshInstance3D", true, false).size()])
+	if _ps_f == 30 and game.enemies.is_empty():
+		for j in 12:
+			game._spawn_enemy(["rifleman", "grunt", "shotgunner", "heavy"][j % 4])
+	var fwd := Vector3(-sin(lp.yaw), 0, -cos(lp.yaw))
+	var k := 0
+	for e in game.enemies.values():
+		(e as Node3D).global_position = lp.global_position + fwd * (6.0 + (k / 4) * 3.0) + Vector3(-fwd.z, 0, fwd.x) * ((k % 4) - 1.5) * 1.6
+		(e as Node3D).set_physics_process(false)
+		k += 1
+	if _ps_f < 60 or (_ps_f - 60) % 8 != 7:
+		return
+	var info := func(t): return RenderingServer.get_rendering_info(t)
+	print("[perfstats] view %d %-16s draw %5d  objects %5d  tris %8d" % [_ps_view, PS_STEPS[_ps_i],
+		info.call(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), info.call(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME),
+		info.call(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
+	for n in _ps_hidden:
+		if is_instance_valid(n):
+			if n is DirectionalLight3D:
+				(n as DirectionalLight3D).shadow_enabled = true
+			else:
+				(n as Node3D).visible = true
+	_ps_hidden.clear()
+	_ps_i += 1
+	if _ps_i >= PS_STEPS.size():
+		_ps_i = 0
+		_ps_view += 1
+		if _ps_view >= views.size():
+			get_tree().quit(0)
+		return
+	var root: Node = game.map.static_root
+	match PS_STEPS[_ps_i]:
+		"-backdrop":
+			_ps_hidden = [game.map.find_child("LeekBackdrop", true, false)]
+		"-multimesh":
+			_ps_hidden = game.map.find_children("*", "MultiMeshInstance3D", true, false)
+		"-gltf props":
+			for c in root.get_children():
+				if c is Node3D and not (c is MeshInstance3D) and not (c is MultiMeshInstance3D) and not (c is Light3D) and not (c is CollisionObject3D) \
+						and c.name != "LeekBackdrop" and not (c is Label3D) and not (c is AudioStreamPlayer3D):
+					_ps_hidden.append(c)
+		"-merged static":
+			for c in root.get_children():
+				if c is MeshInstance3D:
+					_ps_hidden.append(c)
+		"-enemies":
+			_ps_hidden = game.enemies.values()
+		"-enemy guns":
+			for e in game.enemies.values():
+				if (e as Enemy).model and (e as Enemy).model.gun:
+					_ps_hidden.append((e as Enemy).model.gun)
+		"-sun shadow":
+			game.map.sun.shadow_enabled = false
+			_ps_hidden = [game.map.sun]
+		"-viewmodel":
+			_ps_hidden = [lp.vm_root]
+	_ps_hidden = _ps_hidden.filter(func(n): return n != null)
+	for n in _ps_hidden:
+		if not (n is DirectionalLight3D):
+			(n as Node3D).visible = false

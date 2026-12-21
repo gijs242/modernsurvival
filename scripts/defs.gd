@@ -22,7 +22,7 @@ const WEAPONS := {
 		"falloff": [35.0, 80.0, 0.75], "zoom": 1.4, "move": 0.85},
 	"launcher": {"name": "RPG-7", "cls": "Rocket launcher", "dmg": 0.0, "rpm": 40.0, "auto": false, "mag": 1, "reserve": 7,
 		"reload": 3.0, "spread": 0.01, "ads_spread": 0.001, "bloom": 0.0, "recoil": 4.0, "pellets": 0, "head": 1.0,
-		"falloff": [999.0, 999.0, 1.0], "zoom": 1.3, "move": 0.85, "rocket": true},
+		"falloff": [999.0, 999.0, 1.0], "zoom": 2.2, "move": 0.85, "rocket": true, "scope": true},
 	# ---- tiered additions (unlock later, each better than the last)
 	"m9": {"name": "M9", "cls": "Pistol", "dmg": 34.0, "rpm": 460.0, "auto": false, "mag": 15, "reserve": 120,
 		"reload": 1.2, "spread": 0.009, "ads_spread": 0.0018, "bloom": 0.01, "recoil": 1.0, "pellets": 1, "head": 2.3,
